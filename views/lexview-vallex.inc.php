@@ -3,6 +3,7 @@
 // (https://ufal.mff.cuni.cz/vallex/4.5/), built from the entry's source record (VALLEX 4.x / DeriVallex XML:
 // lexeme > lexical_forms + lexical_units > lu_cluster > unit: blu for verbs, nlu for nouns, Nlu in DeriVallex). Chosen per dictionary in the Settings tab
 // (display: "VALLEX"); without a readable record the standard view is used.
+// Not installed with the lexicon pages: copy this file into the Sources/ of a project that has VALLEX.
 //
 // Per lexical unit: its number, the gloss, the valency frame (functors with their type above, the forms below,
 // written as VALLEX writes them: 4, pro+4, inf, že, cont), the examples, and folded under "more of N" the rest

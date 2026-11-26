@@ -39,7 +39,7 @@ def strict(query):
             raise QueryError("nested parts (part[ … ]) are an extension of this endpoint's store, not LexCQL", "unsupported")
         if kind == "sym" and v == ";":
             raise QueryError("commands (; count by …) are not LexCQL", "unsupported")
-        if kind == "w" and v.startswith("^"):
+        if kind == "word" and v.startswith("^"):
             raise QueryError("links (^name[ … ]) are not LexCQL", "unsupported")
 
 

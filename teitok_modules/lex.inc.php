@@ -120,15 +120,23 @@ function lx_toplevel ( $infos ) {
 	return $out;
 }
 // View modules: a dictionary can be shown in a view of its own, built from its source record (`view` in its
-// display settings, chosen in lexadmin). Each module is a file lexview-NAME.inc.php next to this one that
-// registers itself: $GLOBALS['lx_views']['NAME'] = array('label' => '…', 'short' => '…', 'render' => function ($e, $native, $skey)
+// display settings, chosen in lexadmin). A module is a file lexview-NAME.inc.php that registers itself:
+// $GLOBALS['lx_views']['NAME'] = array('label' => '…', 'short' => '…', 'render' => function ($e, $native, $skey)
 // { return html, or null when it cannot read the record });
 function lx_views () {
 	static $done = false;
 	if ( !$done ) {
 		$done = true;
 		$GLOBALS['lx_views'] = $GLOBALS['lx_views'] ?? array();
-		foreach ( glob(__DIR__ . '/lexview-*.inc.php') ?: array() as $f ) require_once $f;
+		$seen = array();
+		foreach ( array('Sources', $groupfolder ? "$groupfolder/Sources" : '', $sitefolder ? "$sitefolder/Sources" : '', __DIR__) as $dir ) {
+			if ( $dir === '' || !is_dir($dir) ) continue;
+			foreach ( glob("$dir/lexview-*.inc.php") ?: array() as $f ) {
+				if ( isset($seen[basename($f)]) ) continue;
+				$seen[basename($f)] = 1;
+				require_once $f;
+			};
+		};
 	};
 	return $GLOBALS['lx_views'];
 }
@@ -162,8 +170,13 @@ function lx_resnames ( $infos ) {
 // a language code as a name (Czech for cs or ces), through intl when the server has it
 function lx_langname ( $code ) {
 	$code = (string)$code; if ( $code === '' ) return '';
+// Modules are particular to a dictionary, so they are not installed with these pages: a project puts the ones it
+// needs in its own Sources/ (the repository keeps them in views/). They are found, as TEITOK finds pages, in the
+// project's Sources/, then the group's and the shared project's, then next to this file; a module in several of
+// these is loaded once, from the first.
 	if ( class_exists('Locale') ) { $n = Locale::getDisplayLanguage($code, 'en'); if ( $n && $n !== $code ) return $n; };
 	return $code;
+	global $groupfolder, $sitefolder;
 }
 // the line under an entry: the name, and what `show` asks for, in that order
 // (the name links to the dictionary's page in the Lexicons tab)
