@@ -59,6 +59,9 @@ if ( $_SERVER['REQUEST_METHOD'] == 'POST' ) {
 		};
 		$show = array_values(array_intersect(array_keys($SHOWABLE), (array)($_POST['show'] ?? array())));
 		if ( $show && $show != array('name') ) $new['show'] = $show;
+		// the dictionary's own view of its entries (a view module), when one is chosen
+		$v = (string)($_POST['view'] ?? '');
+		if ( $v !== '' && isset(lx_views()[$v]) ) $new['view'] = $v;
 		$fs = array();
 		foreach ( $fields as $f => $x ) {
 			$label = trim((string)($_POST['fl'][$f] ?? '')); $hide = !empty($_POST['fh'][$f]);
@@ -109,7 +112,16 @@ foreach ( $META as $k => $label ) {
 };
 if ( $iscoll ) { $maintext .= "</table><p class='lx-note'>{%This is shown on the collection's page; the page of each part links to it.}</p>"
 	. "<div class='lx-row'><button type='submit' class='lx-btn'>{%Save}</button></div></form></section></div></div>"; return; };
-$maintext .= "</table><h3>{%Shown under each entry}</h3><p>";
+$maintext .= "</table>";
+// the dictionary's own view of its entries, when there are view modules (lexview-*.inc.php)
+$views = lx_views();
+if ( $views ) {
+	$cur = (string)($mine['view'] ?? '');
+	$maintext .= "<h3>{%Display of entries}</h3><p><select name='view' aria-label='{%Display of entries}'><option value=''>{%standard}</option>";
+	foreach ( $views as $k => $vw ) $maintext .= "<option value='" . lx_h($k) . "'" . ($k === $cur ? " selected" : "") . ">" . lx_h($vw['label']) . "</option>";
+	$maintext .= "</select> <span class='lx-hint'>{%a view of its own, built from the source record; the standard view where it cannot read one}</span></p>";
+};
+$maintext .= "<h3>{%Shown under each entry}</h3><p>";
 $show = (array)($mine['show'] ?? $h['show'] ?? array('name'));
 foreach ( $SHOWABLE as $k => $label ) $maintext .= "<label style='margin-right:12px'><input type='checkbox' name='show[]' value='$k'" . (in_array($k, $show, true) ? " checked" : "") . "> $label</label>";
 $maintext .= "</p><h3>{%Fields}</h3><p class='lx-note'>{%What a field is called on the entry pages, or that it is not shown. A field that is true or false (a locution, an idiom) is shown by its name alone.}</p>"

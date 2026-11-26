@@ -75,8 +75,13 @@ else {
 			. ($who == 'admin' ? " · {%the raw parts of an entry are shown to administrators only}" : "") . "</p>"
 			. "<pre class='lx-native'>" . lx_h(json_encode($r['record'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . "</pre></details>";
 	};
-	$maintext .= "<section class='lx-panel'>" . lxv_entry($e, $skey,
-		"<p class='lx-note'>" . lx_h($e['resource']) . " · " . lx_h($e['id']) . "</p>" . lx_technical($e, $skey), $raw, $more) . "</section>";
+	// the dictionary's own view, when it has one and the module can read this record; else the standard one
+	$vname = (string)($infos[$e['resource']]['view'] ?? '');
+	$views = $vname !== '' ? lx_views() : array();
+	$tech = "<p class='lx-note'>" . lx_h($e['resource']) . " · " . lx_h($e['id']) . "</p>" . lx_technical($e, $skey);
+	$own = isset($views[$vname]) && !empty($e['native']) ? lxv_entry_view($views[$vname], $e, $skey, $tech, $raw, $more) : null;
+	if ( $own !== null ) $maintext .= "<section class='lx-panel'>$own</section>";
+	else $maintext .= "<section class='lx-panel'>" . lxv_entry($e, $skey, $tech, $raw, $more) . "</section>";
 };
 $maintext .= "</div></div>";
 ?>

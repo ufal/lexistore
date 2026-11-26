@@ -119,6 +119,20 @@ function lx_toplevel ( $infos ) {
 	};
 	return $out;
 }
+// View modules: a dictionary can be shown in a view of its own, built from its source record (`view` in its
+// display settings, chosen in lexadmin). Each module is a file lexview-NAME.inc.php next to this one that
+// registers itself: $GLOBALS['lx_views']['NAME'] = array('label' => '…', 'render' => function ($e, $native, $skey)
+// { return html, or null when it cannot read the record });
+function lx_views () {
+	static $done = false;
+	if ( !$done ) {
+		$done = true;
+		$GLOBALS['lx_views'] = $GLOBALS['lx_views'] ?? array();
+		foreach ( glob(__DIR__ . '/lexview-*.inc.php') ?: array() as $f ) require_once $f;
+	};
+	return $GLOBALS['lx_views'];
+}
+
 // the name of a resource: its short name, else its title, else the last part of its code
 function lx_resname ( $info, $id = '' ) {
 	if ( !empty($info['short_name']) ) return (string)$info['short_name'];

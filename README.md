@@ -154,6 +154,7 @@ local test bed (`/teitok/flexitools/<project>/index.php?action=…`). They call
 | `lexbrowse.inc.php` | the Browse tab of `lexsearch`: the headword list page by page, with a letter row and a resource choice |
 | `lexlist.inc.php` | the Lexicons tab: the dictionary list and a page per dictionary |
 | `lexadmin.php` | administrators: how each dictionary is described, what is shown under its entries, and what its fields are called (or hidden); saved in `STORE.db.display.json` |
+| `lexview-vallex.inc.php` | a view module: VALLEX entries shown as VALLEX's own interface shows them (chosen per dictionary in Settings) |
 | `lexentry.php` | one entry on a page of its own, with a way back to the results or the list, and the previous and next headword |
 | `lexentry-view.inc.php` | the dictionary-article layout, used by both entry pages |
 | `lex.inc.php` | shared: which lexicons a project has, running `lexq.py`, page frame, technical view |
@@ -265,6 +266,27 @@ true is shown by its name alone, a labelled field as "name: value". The web
 server needs write access to the `Lexicons/` folder; without it the page
 shows the file's content to save by hand. Store-wide field settings
 (`"fields"` at the top of the file) are read but not yet editable.
+
+**A dictionary's own view** (2026-11-26). A dictionary can be shown the way
+its own interface shows it, built from the entry's source record: a view
+module `teitok_modules/lexview-NAME.inc.php` registers itself
+(`$GLOBALS['lx_views']`), and a dictionary chooses it in the Settings tab
+("Display of entries", saved as `view` in the display file). The entry page
+then uses that module. The standard view is used wherever the module cannot
+read the record. Navigation, the dictionary line, word family and links, and
+the raw parts stay the same. The first module is `lexview-vallex` for VALLEX
+4.5, its light-verb nouns and DeriVallex:
+- numbered lexical units with their gloss;
+- the valency frame as VALLEX draws it: functors with their type, and forms
+  as VALLEX writes them (`4`, `pro+4`, `inf`, `že`, `cont`, `poss`), with
+  DeriVallex's added forms marked;
+- the examples, and folded under "more of N" the rest (diatheses,
+  reflexivity, reciprocity, control, class, anything else in the record);
+- functors and classes linking to a search for them.
+
+VALLEX's own web interface has no search route and ids of its own (`nadch1`),
+so linking out would need a mapping built from their site; a local view
+avoids that.
 
 **Raw parts are for administrators** (2026-11-26). An entry's source record,
 its technical view and its lexjsonl record (`lexq.py --record UID`: rebuilt

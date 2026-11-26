@@ -476,10 +476,28 @@ function lxv_entry ( $e, $skey, $technical, $raw = true, $more = '' ) {
 		$o .= "<h3>{%Etymology}</h3><p>" . lxv_etym($et) . "</p>";
 	};
 	$o .= lxv_family($e, $skey) . lxv_related($e, $skey);
-	if ( $raw ) {
-		if ( $technical !== '' ) $o .= "<details><summary>{%All units and values (technical view)}</summary>$technical</details>";
-		$o .= $more;
-		if ( !empty($e['native']) ) $o .= "<details><summary>{%Source record}</summary><pre class='lx-native'>" . lx_h($e['native']) . "</pre></details>";
-	};
+	if ( $raw ) $o .= lxv_raw_parts($e, $technical, $more);
+	return $o . "</div>";
+}
+
+// the raw parts of an entry (administrators, unless the lexicon says otherwise): technical view, record, source
+function lxv_raw_parts ( $e, $technical, $more = '' ) {
+	$o = '';
+	if ( $technical !== '' ) $o .= "<details><summary>{%All units and values (technical view)}</summary>$technical</details>";
+	$o .= $more;
+	if ( !empty($e['native']) ) $o .= "<details><summary>{%Source record}</summary><pre class='lx-native'>" . lx_h($e['native']) . "</pre></details>";
+	return $o;
+}
+
+// an entry in a dictionary's own view (a view module, lexview-NAME.inc.php): its article from the source record,
+// then what every entry page has (the dictionary line, word family and links, the raw parts). Null: the module
+// could not read this record, use the standard view.
+function lxv_entry_view ( $view, $e, $skey, $technical, $raw = true, $more = '' ) {
+	$body = call_user_func($view['render'], $e, (string)($e['native'] ?? ''), $skey);
+	if ( $body === null || $body === '' ) return null;
+	$o = lxv_css() . "<div class='lxv'>" . $body;
+	$o .= "<div class='lxv-src'>" . ($e['resource_line'] ?? '') . "</div>";
+	$o .= lxv_family($e, $skey) . lxv_related($e, $skey);
+	if ( $raw ) $o .= lxv_raw_parts($e, $technical, $more);
 	return $o . "</div>";
 }
