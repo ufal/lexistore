@@ -10,7 +10,7 @@ is production code.
 | `vallex2lex.py` | VALLEX 4.x and DeriVallex XML → lexjsonl, one file per XML file, plus a report |
 | `xdxf2lex.py` | XDXF → lexjsonl, plus a report |
 | `lexstore.py` | lexjsonl files → one SQLite store (units with subtree ranges, values, tokens, FTS5 texts, links) |
-| `lexq.py` | LexCQL extended with nested parts → SQL over the store; CLI. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list) |
+| `lexq.py` | LexCQL extended with nested parts → SQL over the store; CLI. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list), `--parse` / `--suggest` (the query builder) |
 | `lexfcs.py` | the LexFCS side for an FCS endpoint (FQS): strict LexCQL search with entries flattened into LexFCS fields, the available fields, a `settings.fcs` block |
 | `headwords.py` | the headword list (table `hw`) in each resource's language order, and the letter row; run by `lexstore.py`, or on an existing store |
 | `collate.php` | ICU order and letters through PHP's intl, for `headwords.py` (pw_dict's letter rules) |

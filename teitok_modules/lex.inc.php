@@ -119,12 +119,56 @@ function lx_toplevel ( $infos ) {
 	};
 	return $out;
 }
+// Example queries, written by the people who know the dictionaries: Resources/lex-example.txt in the project (and
+// lex-example.generated.txt after it), then in the group's and shared project's Resources/. The format is
+// flexicorp's (cql-example.txt; a small copy of its reader, so the two stay independent):
+//   # Title of the example
+//   ## note: what it finds and how
+//   ## lexicon: vallex            (optional: only for these lexicons, by their key; comma-separated)
+//   the query (one or more lines)
+//   (a blank line ends an example)
+// Returns [ ['title', 'query', 'note'], … ] for lexicon KEY.
+function lx_examples ( $skey ) {
+	global $groupfolder, $sitefolder;
+	$out = array(); $seen = array();
+	foreach ( array('.', $groupfolder ?: '', $sitefolder ?: '') as $dir ) {
+		if ( $dir === '' ) continue;
+		foreach ( array('lex-example.txt', 'lex-example.generated.txt') as $name ) {
+			$f = rtrim($dir, '/') . "/Resources/$name";
+			if ( !is_file($f) || !is_readable($f) ) continue;
+			$title = ''; $note = ''; $only = array(); $lines = array();
+			$flush = function () use ( &$out, &$seen, &$title, &$note, &$only, &$lines, $skey ) {
+				$q = trim(implode("\n", $lines));
+				if ( $title !== '' && $q !== '' && !isset($seen[$q]) && ( !$only || in_array($skey, $only, true) ) ) { $out[] = array($title, $q, $note); $seen[$q] = 1; }
+				$title = ''; $note = ''; $only = array(); $lines = array();
+			};
+			foreach ( preg_split('/\r\n|\r|\n/', (string)file_get_contents($f)) as $line ) {
+				if ( trim($line) === '' ) { $flush(); continue; }
+				if ( substr($line, 0, 2) === '##' ) {
+					if ( preg_match('/^##\s*note:\s*(.+?)\s*$/', $line, $m) ) $note = $m[1];
+					if ( preg_match('/^##\s*lexicon:\s*(.+?)\s*$/', $line, $m) ) $only = preg_split('/\s*,\s*/', $m[1]);
+					continue;
+				};
+				if ( $line[0] === '#' ) { $flush(); $title = trim(substr($line, 1)); continue; }
+				$lines[] = $line;
+			};
+			$flush();
+		};
+	};
+	return $out;
+}
+
 // View modules: a dictionary can be shown in a view of its own, built from its source record (`view` in its
 // display settings, chosen in lexadmin). A module is a file lexview-NAME.inc.php that registers itself:
 // $GLOBALS['lx_views']['NAME'] = array('label' => '…', 'short' => '…', 'render' => function ($e, $native, $skey)
 // { return html, or null when it cannot read the record });
+// Modules are particular to a dictionary, so they are not installed with these pages: a project puts the ones it
+// needs in its own Sources/ (the repository keeps them in views/). They are found, as TEITOK finds pages, in the
+// project's Sources/, then the group's and the shared project's, then next to this file; a module in several of
+// these is loaded once, from the first.
 function lx_views () {
 	static $done = false;
+	global $groupfolder, $sitefolder;
 	if ( !$done ) {
 		$done = true;
 		$GLOBALS['lx_views'] = $GLOBALS['lx_views'] ?? array();
@@ -170,13 +214,8 @@ function lx_resnames ( $infos ) {
 // a language code as a name (Czech for cs or ces), through intl when the server has it
 function lx_langname ( $code ) {
 	$code = (string)$code; if ( $code === '' ) return '';
-// Modules are particular to a dictionary, so they are not installed with these pages: a project puts the ones it
-// needs in its own Sources/ (the repository keeps them in views/). They are found, as TEITOK finds pages, in the
-// project's Sources/, then the group's and the shared project's, then next to this file; a module in several of
-// these is loaded once, from the first.
 	if ( class_exists('Locale') ) { $n = Locale::getDisplayLanguage($code, 'en'); if ( $n && $n !== $code ) return $n; };
 	return $code;
-	global $groupfolder, $sitefolder;
 }
 // the line under an entry: the name, and what `show` asks for, in that order
 // (the name links to the dictionary's page in the Lexicons tab)
@@ -287,6 +326,8 @@ function lx_css () {
 .lx-ok{padding:6px 10px;background:#e6f4ea;border:1px solid #b7dfc3;border-radius:4px;margin:6px 0}
 .lx-form input[type=text],.lx-form textarea{width:100%;box-sizing:border-box;font:inherit;padding:3px 5px}.lx-meta.lx-form td{min-width:24em;max-width:40em}
 .lx-parts{font-size:12px;color:#555;margin-top:3px}.lx-parts summary{cursor:pointer}.lx-list td{vertical-align:top}
+.lx-examples{margin:8px 0 2px;font-size:13px}.lx-examples summary{cursor:pointer;color:#555}.lx-examples ul{margin:6px 0 0;padding-left:18px}
+.lx-examples li{margin:0 0 6px}.lx-examples code{font-size:12px;color:#555;background:#f6f8fa;padding:0 4px;border-radius:3px}.lx-exnote{color:#666;font-size:12px}
 .lx-pager{display:flex;gap:.5rem;margin-top:.5rem;align-items:center}
 .lx-letters{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 8px}.lx-letters a{min-width:1.6em;text-align:center;padding:2px 4px;border:1px solid #ddd;border-radius:3px;text-decoration:none}
 .lx-letters a:hover{background:#e8f0fe}.lx-letters a.on{background:#1a73e8;color:#fff;border-color:#1a73e8}.lx-tbl tr.lx-mark td{background:#fff6d6}
@@ -306,6 +347,10 @@ function lx_css () {
 .lxb button:hover{border-color:#8ab4f8}
 .lxb .lxb-x{border:0;color:#999;font-size:16px;padding:0 4px}
 .lxb-count{margin-top:6px;border-top:1px solid #e1e4e8;padding-top:6px}
+.lxb-label{display:inline-block;min-width:9em;font-size:13px;color:#444}
+.lxb .lxb-fold{border:0;background:none;padding:0 2px;color:#567;font-size:12px}
+.lxb-group.folded .lxb-head{margin:2px 0}.lxb-sum{font-size:12px;color:#555;background:#f1f3f5;padding:1px 6px;border-radius:3px}
+.lxb-note{font-size:12px;color:#8a5a00;background:#fff8e1;border:1px solid #f0d99a;border-radius:3px;padding:3px 6px;margin:0 0 6px}
 .lx-tab.on{background:#e9f2ff;border-color:#8ab4f8;font-weight:600}
 .lx-help dt{font-family:monospace;margin-top:6px}.lx-help dd{margin:0 0 0 1.5em;color:#444}
 /* technical view (all units and values) */

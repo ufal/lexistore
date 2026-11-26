@@ -13,6 +13,17 @@ if ( getset('lexicons/login') ) check_login(getset('lexicons/login'));
 $stores = lx_stores();
 $skey = lx_store_key($stores);
 $spath = $skey !== '' ? $stores[$skey]['path'] : '';
+// the query builder's two small requests: values for a field as one types, and a typed query read back
+$act = (string)($_GET['act'] ?? '');
+if ( ($act == 'suggest' || $act == 'parse') && $spath !== '' ) {
+	header('Content-Type: application/json; charset=utf-8');
+	if ( $act == 'suggest' ) {
+		$args = array('--suggest', (string)($_GET['field'] ?? ''), (string)($_GET['q'] ?? ''), '--limit', '12');
+		if ( preg_match('/^[a-z]+$/', (string)($_GET['kind'] ?? '')) ) array_push($args, '--kind', $_GET['kind']);
+	} else $args = array('--parse', (string)($_GET['q'] ?? ''));
+	print json_encode(lx_run($spath, $args, 20), JSON_UNESCAPED_UNICODE);
+	exit;
+};
 $tab = $_GET['tab'] ?? 'search';
 if ( !in_array($tab, array('search', 'browse', 'lexicons', 'help'), true) ) $tab = 'search';
 
@@ -52,25 +63,8 @@ if ( $tab == 'help' ) {
 $q = (string)($_GET['q'] ?? '');
 $start = max(0, (int)($_GET['start'] ?? 0));
 $per = (int)($_GET['per'] ?? 50); if ( !in_array($per, array(20, 50, 100, 200), true) ) $per = 50;
-$examples = array(
-	'vallex' => array('brát', 'refl == se AND slot[ functor == PAT AND prep == na ]',
-		'slot[ functor == ADDR AND Case is Dat ] AND slot[ functor == PAT AND conj == že ]',
-		'sense[ class = communication ] ; count by functor', 'example = úplatek',
-		'example[ construction == passive AND auxiliary == bývat ] ; count by resource',
-		'^lvc[ lemma == brát ]', 'sense[ idiom == true AND slot[ functor == DPHR ] ]',
-		'pos is NOUN AND slot[ forms == poss ]', 'definition = zakončit',
-		'derived-from[ lemma == absolvovat ]', 'sense[ semcategory = action ] ; count by derivation',
-		'pos is ADJ AND derived-from[ sense[ class = communication ] ]', 'slot[ functor == ACT AND added == poss ] ; count by derivation'),
-	'uniseg' => array('učitel', 'lemma == učitel', 'segmentation = ost AND pos is NOUN',
-		'morph[ position == suffix AND morph == ost ] AND pos is NOUN',
-		'derived-from[ lemma == učit ]', '^derived-from[ lemma == učitelka ]',
-		'form[ Case is Loc AND Number is Plur ] AND lemma == učitel',
-		'form[ Case is Ine AND Number is Plur ] AND lang = fi', 'lang = fi ; count by Case',
-		'translation = teacher', 'lemma =/regexp "^nej.*ší$"', 'pos is NOUN ; count by lang'),
-	'examples' => array('light', 'lemma == "light bulb"', 'sense[ translation = osvětlení ]',
-		'sense[ usage = figurative AND example[ citation = shed ] ]', 'translation =/ignoreAccents svetlo',
-		'pos is VERB AND frame[ slot[ functor == ADDR AND forms == 4 ] ]', 'subentry[ lemma = bulb ]', 'pos is NOUN ; count by resource'),
-);
+// example queries: written per project (Resources/lex-example.txt, see lx_examples), shown with their explanation
+$examples = lx_examples($skey);
 
 // the search panel
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Search}</h2>
@@ -83,10 +77,12 @@ $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 clas
 	<div class='lx-row'><label>{%Entries per page} <select name='per'>";
 foreach ( array(20, 50, 100, 200) as $n ) $maintext .= "<option" . ($n == $per ? " selected" : "") . ">$n</option>";
 $maintext .= "</select></label><button type='submit' class='lx-btn'>{%Run search}</button></div></form>";
-if ( !empty($examples[$skey]) ) {
-	$maintext .= "<div class='lx-hint'>{%Examples}</div><div class='lx-chips'>";
-	foreach ( $examples[$skey] as $ex ) $maintext .= "<a class='lx-chip' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $ex))) . "'>" . lx_h($ex) . "</a>";
-	$maintext .= "</div>";
+if ( $examples ) {
+	// open while nothing has been searched yet; a title runs the example, the query and note say what it does
+	$maintext .= "<details class='lx-examples'" . ($q === '' ? " open" : "") . "><summary>{%Examples} (" . count($examples) . ")</summary><ul>";
+	foreach ( $examples as $ex ) $maintext .= "<li><a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $ex[1]))) . "'>" . lx_h($ex[0]) . "</a>"
+		. " <code>" . lx_h($ex[1]) . "</code>" . ($ex[2] !== '' ? "<div class='lx-exnote'>" . lx_h($ex[2]) . "</div>" : "") . "</li>";
+	$maintext .= "</ul></details>";
 };
 if ( !isset($st['error']) && $st ) {
 	$maintext .= "<details class='lx-hint' style='margin-top:6px'><summary>{%Fields in this lexicon}</summary><p class='lx-fields'>";
@@ -96,7 +92,13 @@ if ( !isset($st['error']) && $st ) {
 // the builder: next to this file (development), or in the layer's Scripts/ (as installed)
 $sc = lx_schema($spath);
 $bjs = is_file(__DIR__ . '/lexsearch-builder.js') ? __DIR__ . '/lexsearch-builder.js' : dirname(__DIR__) . '/Scripts/lexsearch-builder.js';
+// field names as the dictionaries' people give them (display settings), for the builder
+$labels = array(); $disp = lx_display($stores[$skey]);
+foreach ( array_merge(array((array)($disp['fields'] ?? array())), array_map(function ( $r ) { return (array)($r['fields'] ?? array()); }, (array)($disp['resources'] ?? array()))) as $fs )
+	foreach ( $fs as $f => $c ) if ( !isset($labels[$f]) && ($c['label'] ?? '') !== '' ) $labels[$f] = $c['label'];
 if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_LABELS = " . json_encode((object)$labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n"
 	. file_get_contents($bjs) . "</script>";
 $maintext .= "</section>
 <script>

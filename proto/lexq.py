@@ -9,6 +9,8 @@ Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql]
        lexq.py STORE.db --probe LO HI [--k K] [--resource R]   K headwords spread over places LO..HI (HI -1: the end)
        lexq.py STORE.db --neighbours UID [--resource R]  the headwords before and after an entry
        lexq.py STORE.db --letters [--resource R]   the letter row, in order, with counts
+       lexq.py STORE.db --parse QUERY      the query's structure as JSON (for a query builder)
+       lexq.py STORE.db --suggest FIELD PREFIX [--kind KIND] [--limit N]   values starting with PREFIX
        lexq.py STORE.db --stats            resources and declared fields, as JSON
        lexq.py STORE.db --schema           what a query builder needs: per unit kind its fields (with the
                                            values of closed fields), texts, parts and links, as JSON
@@ -924,6 +926,27 @@ def letters(db, resource=None, path=None):
     return {"letters": [[c, n] for c, n, _ in rows]}
 
 
+def parse(db, query):
+    """the structure of a query, for a query builder that reads typed queries back: the parser's tree as JSON
+    (["AND"|"OR", a, b], ["NOT", a, b] = a AND NOT b, ["NOTPART", x], ["PART", kind, x], ["LINK", name, back, x],
+    ["SEARCH", field, relation, {modifiers}, term]) and the command after ";" (or null)"""
+    meta = _META.setdefault(id(db), Meta(db))
+    tree, cmd = Parser(lex(query), meta.links).query()
+    return {"tree": tree, "cmd": cmd}
+
+
+def suggest(db, field, prefix, kind=None, limit=12):
+    """values of FIELD starting with PREFIX (case folded), most frequent first: for typing in a query builder"""
+    p = norm(prefix)
+    if p == "":
+        return {"values": []}
+    q = ("SELECT min(value), count(*) FROM val INDEXED BY val_norm WHERE field = ? AND norm >= ? AND norm < ?"
+         + (" AND kind = ?" if kind else "") + " GROUP BY norm ORDER BY 2 DESC LIMIT ?")
+    args = [field.lower(), p, p + "\U0010ffff"] + ([kind] if kind else []) + [int(limit)]
+    rows = db.execute(q, args).fetchall()
+    return {"values": [[v, n] for v, n in rows]}
+
+
 def stats(db):
     """what the store holds: resources with entry counts, and the declared fields"""
     meta = _META.setdefault(id(db), Meta(db))
@@ -1019,6 +1042,12 @@ def main(argv):
             return 0
         if argv[1] == "--letters":
             print(json.dumps(letters(db, opt("--resource", None), argv[0]), ensure_ascii=False))
+            return 0
+        if argv[1] == "--parse":
+            print(json.dumps(parse(db, argv[2]), ensure_ascii=False))
+            return 0
+        if argv[1] == "--suggest":
+            print(json.dumps(suggest(db, argv[2], argv[3], opt("--kind", None), int(opt("--limit", 12))), ensure_ascii=False))
             return 0
         if argv[1] == "--stats":
             print(json.dumps(stats(db), ensure_ascii=False))

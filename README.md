@@ -154,7 +154,7 @@ local test bed (`/teitok/flexitools/<project>/index.php?action=…`). They call
 | `lexbrowse.inc.php` | the Browse tab of `lexsearch`: the headword list page by page, with a letter row and a resource choice |
 | `lexlist.inc.php` | the Lexicons tab: the dictionary list and a page per dictionary |
 | `lexadmin.php` | administrators: how each dictionary is described, what is shown under its entries, and what its fields are called (or hidden); saved in `STORE.db.display.json` |
-| `lexview-vallex.inc.php` | a view module: VALLEX entries shown as VALLEX's own interface shows them (chosen per dictionary in Settings) |
+| `../views/lexview-vallex.inc.php` | a view module (not installed: copied into a project's `Sources/`): VALLEX entries shown as VALLEX's own interface shows them |
 | `lexentry.php` | one entry on a page of its own, with a way back to the results or the list, and the previous and next headword |
 | `lexentry-view.inc.php` | the dictionary-article layout, used by both entry pages |
 | `lex.inc.php` | shared: which lexicons a project has, running `lexq.py`, page frame, technical view |
@@ -184,6 +184,28 @@ headers, the values from the data. On UniSeg this reads every field index
 (2 minutes cold), so `lexstore.py` writes it next to the store at build time
 (`STORE.db.schema.json`), and `--schema` reads that file when it is newer
 than the store.
+
+The builder follows flexicorp's (2026-11-26, second version):
+- **Rows from the start.** Every part shows its main fields as rows to fill
+  in: for an entry its headword fields, then texts and closed fields, up to
+  five. An empty row says nothing. "+ another field" adds the rest.
+- **Suggestions while typing.** An open field proposes values from the index,
+  most frequent first (`lexq.py --suggest FIELD PREFIX`, through
+  `lexsearch&act=suggest`; 0.04 s on UniSeg).
+- **Two-way text.** A query typed or pasted into the search box is read back
+  into the form while the builder is open (`lexq.py --parse`, through
+  `lexsearch&act=parse`). Where the form cannot show a query (brackets mixing
+  AND and OR, modifiers such as `/ignoreCase`), it says so and keeps the text.
+- **Field names and folding.** Fields carry the names the dictionary's people
+  give them in the Settings tab, and a part folds to a one-line summary.
+
+**Example queries** (2026-11-26) are written per project, in flexicorp's
+format (`cql-example.txt`): `Resources/lex-example.txt` (then
+`lex-example.generated.txt`, and the group's and shared project's), with
+`# title`, `## note: what it finds`, `## lexicon: KEY` for one dictionary
+only, and the query. The search page lists them with their notes; the LINDAT
+lexicons project has 25 (VALLEX/DeriVallex and UniSeg), each checked to give
+results. They used to be hard-coded in `lexsearch.php`.
 
 **Browsing** (2026-11-26). Small dictionaries are read as much as searched,
 so `lexsearch` has a Browse tab: the headwords in order, page by page
@@ -269,8 +291,11 @@ shows the file's content to save by hand. Store-wide field settings
 
 **A dictionary's own view** (2026-11-26). A dictionary can be shown the way
 its own interface shows it, built from the entry's source record: a view
-module `teitok_modules/lexview-NAME.inc.php` registers itself
-(`$GLOBALS['lx_views']`), and a dictionary chooses it in the Settings tab
+module `lexview-NAME.inc.php` registers itself (`$GLOBALS['lx_views']`). Such
+modules are particular to one dictionary, so they are not installed with the
+pages: the repository keeps them in `views/`, and a project that needs one
+copies it into its own `Sources/` (also found in the group's or shared
+project's `Sources/`; the project's copy wins). A dictionary chooses it in the Settings tab
 ("Display of entries", saved as `view` in the display file). The entry page
 then uses that module. The standard view is used wherever the module cannot
 read the record. Navigation, the dictionary line, word family and links, and
