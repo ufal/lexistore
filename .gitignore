@@ -1,0 +1,13 @@
+# data, not code: stores and conversion output (travel separately, into a project's Lexicons/)
+/work/
+*.db
+*.db-wal
+*.db-shm
+*.db.*.json
+# sources and documents that are not ours to redistribute
+/UniSegments-*.tar.gz
+/lexfcs-specification.pdf
+# local
+__pycache__/
+*.pyc
+.DS_Store

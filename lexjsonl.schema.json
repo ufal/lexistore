@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lexjsonl-0.1",
+  "title": "lexjsonl 0.1 line (draft)",
+  "oneOf": [
+    {"$ref": "#/$defs/header"},
+    {"$ref": "#/$defs/entry"},
+    {"$ref": "#/$defs/concept"}
+  ],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": ["type", "format", "version", "resource"],
+      "properties": {
+        "type": {"const": "header"},
+        "format": {"const": "lexjsonl"},
+        "version": {"const": "0.1"},
+        "resource": {
+          "type": "object",
+          "required": ["id", "licence", "source"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "parent": {"type": "string"},
+            "title": {"type": "string"},
+            "langs": {"type": "array", "items": {"type": "string"}},
+            "licence": {"type": "string"},
+            "source": {"type": "string"},
+            "citation": {"type": "string"}
+          }
+        },
+        "conversion": {"type": "object"},
+        "ids": {"type": "object", "additionalProperties": {"type": "string"}},
+        "vocab": {"type": "object", "additionalProperties": {"type": "string"}},
+        "declares": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "props": {"type": "array", "items": {"type": "string"}},
+              "texts": {"type": "array", "items": {"type": "string"}},
+              "units": {"type": "array", "items": {"$ref": "#/$defs/kind"}},
+              "links": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "kind": {"enum": ["sense", "form", "component", "example", "translation", "etymology", "slot"]},
+    "props": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "string"}, {"type": "number"}, {"type": "boolean"},
+          {"type": "array", "items": {"type": "string"}, "minItems": 1}
+        ]
+      }
+    },
+    "text": {
+      "type": "object",
+      "required": ["type", "value"],
+      "properties": {
+        "type": {"enum": ["definition", "gloss", "text", "note"]},
+        "value": {"type": "string"},
+        "lang": {"type": "string"},
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["start", "end", "target"],
+            "properties": {
+              "start": {"type": "integer", "minimum": 0},
+              "end": {"type": "integer", "minimum": 0},
+              "target": {"$ref": "#/$defs/target"}
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "target": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "null"},
+        {"type": "object", "required": ["resource", "id"],
+         "properties": {"resource": {"type": "string"}, "id": {"type": "string"}},
+         "additionalProperties": false}
+      ]
+    },
+    "link": {
+      "type": "object",
+      "required": ["type", "target"],
+      "properties": {
+        "type": {"type": "string"},
+        "target": {"$ref": "#/$defs/target"},
+        "label": {"type": "string"},
+        "unresolved": {"type": "boolean"},
+        "ambiguous": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "common": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "props": {"$ref": "#/$defs/props"},
+        "texts": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
+        "status": {"enum": ["automatic", "reviewed", "approved"]},
+        "source": {
+          "type": "object",
+          "properties": {"source": {"type": "string"}, "sourceRef": {"type": "string"}, "date": {"type": "string"}},
+          "additionalProperties": false
+        }
+      }
+    },
+    "entry": {
+      "allOf": [{"$ref": "#/$defs/common"}],
+      "type": "object",
+      "required": ["type", "id", "props"],
+      "properties": {
+        "type": {"const": "entry"},
+        "id": true, "props": {"$ref": "#/$defs/props", "required": ["lemma"]},
+        "texts": true, "links": true, "status": true, "source": true,
+        "hom": {"type": "integer", "minimum": 1},
+        "units": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/unit"},
+          {"properties": {"kind": {"enum": ["sense", "form", "component", "example", "translation", "etymology"]}}}]}},
+        "native": {"type": "string"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "concept": {
+      "allOf": [{"$ref": "#/$defs/common"}],
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": {"const": "concept"},
+        "id": true, "props": true, "texts": true, "links": true, "status": true, "source": true,
+        "native": {"type": "string"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "unit": {
+      "allOf": [
+        {"$ref": "#/$defs/common"},
+        {"if": {"properties": {"kind": {"const": "sense"}}},
+         "then": {"properties": {"units": {"items": {"properties": {"kind": {"enum": ["sense", "example", "translation", "slot"]}}}}}}},
+        {"if": {"properties": {"kind": {"const": "form"}}},
+         "then": {"properties": {"units": {"items": {"properties": {"kind": {"const": "component"}}}}}}},
+        {"if": {"properties": {"kind": {"const": "example"}}},
+         "then": {"properties": {"units": {"items": {"properties": {"kind": {"const": "translation"}}}}}}},
+        {"if": {"properties": {"kind": {"enum": ["component", "translation", "etymology", "slot"]}}},
+         "then": {"properties": {"units": {"maxItems": 0}}}}
+      ],
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/kind"},
+        "id": true, "props": true, "texts": true, "links": true, "status": true, "source": true,
+        "n": {"type": "string"},
+        "span": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1},
+        "units": {"type": "array", "items": {"$ref": "#/$defs/unit"}}
+      },
+      "additionalProperties": false
+    }
+  }
+}

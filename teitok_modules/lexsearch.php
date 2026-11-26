@@ -1,0 +1,161 @@
+<?php
+// lexsearch (DRAFT): search page for lexicon stores, in the look of flexicorp.
+//   index.php?action=lexsearch[&store=KEY][&q=QUERY][&start=N][&per=N]   search and results
+//   index.php?action=lexsearch&tab=browse[&store=KEY][&res=R][&from=WORD|&after=PLACE|&before=PLACE][&uid=N]
+//                                                                        the headword list, page by page (uid: marked)
+//   index.php?action=lexsearch&tab=lexicons[&store=KEY][&res=ID]         the dictionaries of a store, or one (lexlist.inc.php)
+//   index.php?action=lexsearch&tab=help                                  query syntax
+// Entries open in lexentry.php. Stores and the query program: lex.inc.php.
+
+require_once __DIR__ . '/lex.inc.php';
+if ( getset('lexicons/login') ) check_login(getset('lexicons/login'));
+
+$stores = lx_stores();
+$skey = lx_store_key($stores);
+$spath = $skey !== '' ? $stores[$skey]['path'] : '';
+$tab = $_GET['tab'] ?? 'search';
+if ( !in_array($tab, array('search', 'browse', 'lexicons', 'help'), true) ) $tab = 'search';
+
+$tabs = array('Search' => lx_url(array('store' => $skey)), 'Browse' => lx_url(array('store' => $skey, 'tab' => 'browse')), 'Lexicons' => lx_url(array('store' => $skey, 'tab' => 'lexicons')),
+	'Help' => lx_url(array('store' => $skey, 'tab' => 'help')));
+if ( ($GLOBALS['user']['permissions'] ?? '') == 'admin' ) $tabs['Settings'] = lx_url(array('store' => $skey), 'lexadmin');    // administrators: how the dictionaries are shown
+$maintext .= lx_css() . "<div class='lx-shell'>"
+	. lx_toolbar('{%Lexicon search}', $stores, $skey, $tabs, ucfirst($tab), array('action' => 'lexsearch', 'tab' => $tab))
+	. "<div class='lx-content'>";
+if ( !$stores ) { $maintext .= "<div class='lx-err'>{%This project has no lexicons.}</div></div></div>"; return; };
+$st = lx_stats($spath);
+$infos = lx_resinfo($stores[$skey], $st);    // what each resource says about itself (and the project about it)
+$rnames = lx_resnames($infos);
+$raw = lx_can_raw($stores[$skey]);
+
+if ( $tab == 'lexicons' ) { require __DIR__ . '/lexlist.inc.php'; return; };
+
+if ( $tab == 'browse' ) { require __DIR__ . '/lexbrowse.inc.php'; return; };
+
+if ( $tab == 'help' ) {
+	$maintext .= "<section class='lx-panel lx-help'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Query syntax}</h2></div>
+	<p>Queries are LexCQL with nested parts. A query finds entries.</p><dl>
+	<dt>učitel</dt><dd>a word in the headword</dd>
+	<dt>lemma == učitel</dt><dd>the exact value; <code>=</code> matches a word in the value and ignores case</dd>
+	<dt>pos is NOUN</dt><dd>a UD value</dd>
+	<dt>translation =/ignoreAccents svetlo</dt><dd>modifiers: <code>/ignoreAccents</code>, <code>/regexp</code>, <code>/lang=cs</code></dd>
+	<dt>form[ Case is Loc AND Number is Plur ]</dt><dd>one part of the entry meets all conditions in the brackets; parts are
+	<code>sense</code>, <code>form</code>, <code>morph</code>, <code>example</code>, <code>translation</code>, <code>etymology</code>, <code>frame</code>, <code>slot</code></dd>
+	<dt>frame[ slot[ functor == ADDR ] ]</dt><dd>brackets nest</dd>
+	<dt>pos is VERB AND NOT frame[ slot[ functor == LOC ] ]</dt><dd>no such part</dd>
+	<dt>derived-from[ lemma == učit ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
+	<dt>pos is NOUN ; count by lang</dt><dd>counts the entries found per value of a field, or <code>; count by resource</code></dd>
+	</dl><p>{%The fields a lexicon has are listed under Lexicons.}</p></section></div></div>";
+	return;
+}
+
+$q = (string)($_GET['q'] ?? '');
+$start = max(0, (int)($_GET['start'] ?? 0));
+$per = (int)($_GET['per'] ?? 50); if ( !in_array($per, array(20, 50, 100, 200), true) ) $per = 50;
+$examples = array(
+	'vallex' => array('brát', 'refl == se AND slot[ functor == PAT AND prep == na ]',
+		'slot[ functor == ADDR AND Case is Dat ] AND slot[ functor == PAT AND conj == že ]',
+		'sense[ class = communication ] ; count by functor', 'example = úplatek',
+		'example[ construction == passive AND auxiliary == bývat ] ; count by resource',
+		'^lvc[ lemma == brát ]', 'sense[ idiom == true AND slot[ functor == DPHR ] ]',
+		'pos is NOUN AND slot[ forms == poss ]', 'definition = zakončit',
+		'derived-from[ lemma == absolvovat ]', 'sense[ semcategory = action ] ; count by derivation',
+		'pos is ADJ AND derived-from[ sense[ class = communication ] ]', 'slot[ functor == ACT AND added == poss ] ; count by derivation'),
+	'uniseg' => array('učitel', 'lemma == učitel', 'segmentation = ost AND pos is NOUN',
+		'morph[ position == suffix AND morph == ost ] AND pos is NOUN',
+		'derived-from[ lemma == učit ]', '^derived-from[ lemma == učitelka ]',
+		'form[ Case is Loc AND Number is Plur ] AND lemma == učitel',
+		'form[ Case is Ine AND Number is Plur ] AND lang = fi', 'lang = fi ; count by Case',
+		'translation = teacher', 'lemma =/regexp "^nej.*ší$"', 'pos is NOUN ; count by lang'),
+	'examples' => array('light', 'lemma == "light bulb"', 'sense[ translation = osvětlení ]',
+		'sense[ usage = figurative AND example[ citation = shed ] ]', 'translation =/ignoreAccents svetlo',
+		'pos is VERB AND frame[ slot[ functor == ADDR AND forms == 4 ] ]', 'subentry[ lemma = bulb ]', 'pos is NOUN ; count by resource'),
+);
+
+// the search panel
+$maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Search}</h2>
+	<span class='lx-hint'><button type='button' class='lx-tab' id='lxb-toggle'>{%Query builder}</button> {%LexCQL with nested parts} · <a href='" . lx_h($tabs['Help']) . "'>{%syntax}</a></span></div>
+	<form method='get' action='index.php' id='lx-form'>
+	<input type='hidden' name='action' value='lexsearch'><input type='hidden' name='store' value='" . lx_h($skey) . "'>
+	<textarea name='q' rows='3' placeholder='e.g. lemma == učitel   or   morph[ position == suffix AND morph == ost ]'>" . lx_h($q) . "</textarea>
+	<div class='lx-hint'>{%Enter to search} · {%Shift+Enter for a new line}</div>
+	<div class='lxb' id='lxb' hidden></div>
+	<div class='lx-row'><label>{%Entries per page} <select name='per'>";
+foreach ( array(20, 50, 100, 200) as $n ) $maintext .= "<option" . ($n == $per ? " selected" : "") . ">$n</option>";
+$maintext .= "</select></label><button type='submit' class='lx-btn'>{%Run search}</button></div></form>";
+if ( !empty($examples[$skey]) ) {
+	$maintext .= "<div class='lx-hint'>{%Examples}</div><div class='lx-chips'>";
+	foreach ( $examples[$skey] as $ex ) $maintext .= "<a class='lx-chip' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $ex))) . "'>" . lx_h($ex) . "</a>";
+	$maintext .= "</div>";
+};
+if ( !isset($st['error']) && $st ) {
+	$maintext .= "<details class='lx-hint' style='margin-top:6px'><summary>{%Fields in this lexicon}</summary><p class='lx-fields'>";
+	foreach ( $st['fields'] as $f ) $maintext .= "<a href='#' data-f='" . lx_h($f) . "'>" . lx_h($f) . "</a>";
+	$maintext .= "</p></details>";
+};
+// the builder: next to this file (development), or in the layer's Scripts/ (as installed)
+$sc = lx_schema($spath);
+$bjs = is_file(__DIR__ . '/lexsearch-builder.js') ? __DIR__ . '/lexsearch-builder.js' : dirname(__DIR__) . '/Scripts/lexsearch-builder.js';
+if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. file_get_contents($bjs) . "</script>";
+$maintext .= "</section>
+<script>
+(function(){
+	var f = document.getElementById('lx-form'), t = f.querySelector('textarea');
+	t.addEventListener('keydown', function(ev){ if ( ev.key == 'Enter' && !ev.shiftKey ) { ev.preventDefault(); f.submit(); } });
+	document.querySelectorAll('.lx-fields a[data-f]').forEach(function(a){ a.addEventListener('click', function(ev){
+		ev.preventDefault(); t.value += (t.value && !/\\s$/.test(t.value) ? ' ' : '') + a.dataset.f + ' '; t.focus(); }); });
+})();
+</script>";
+
+if ( $q === '' ) { $maintext .= "</div></div>"; return; };
+
+// the results panel
+$res = lx_run($spath, array($q, '--json', '--limit', (string)$per, '--offset', (string)$start));
+$maintext .= "<section class='lx-panel'>";
+if ( isset($res['error']) ) { $maintext .= "<div class='lx-err'>" . lx_h($res['error']) . "</div></section></div></div>"; return; };
+$secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span>";
+if ( isset($res['count_by']) ) {
+	$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Entries by} " . lx_h($res['count_by']) . "</h2>$secs</div>"
+		. "<table class='lx-tbl' style='width:auto'><tr><th>" . lx_h($res['count_by']) . "</th><th>{%entries}</th></tr>";
+	$cb = strtolower($res['count_by']);
+	foreach ( $res['rows'] as $r ) {
+		$v = $cb == 'resource' ? ($rnames[$r[0]] ?? lx_resname(array(), $r[0])) : ($cb == 'lang' ? lx_langname($r[0]) : $r[0]);
+		$maintext .= "<tr><td>" . lx_h($v) . "</td><td class='num'>" . number_format($r[1]) . "</td></tr>";
+	};
+	$maintext .= "</table></section></div></div>";
+	return;
+}
+$n = $res['total'];
+$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>" . number_format($n) . " " . ($n == 1 ? "{%entry}" : "{%entries}") . "</h2>"
+	. "<span class='lx-hint'>" . ($n > $per ? ($start + 1) . "–" . min($n, $start + $per) : "") . "</span>$secs</div>";
+if ( $n > 0 ) {
+	// only the columns that have a value in some row
+	$cols = array('lemma' => '{%headword}', 'pos' => '{%part of speech}', 'lang' => '{%language}', 'segmentation' => '{%segmentation}', 'resource' => '{%resource}', 'id' => '{%id}');
+	foreach ( $cols as $c => $label ) { $any = false; foreach ( $res['rows'] as $r ) if ( ($r[$c] ?? '') !== '' ) { $any = true; break; }; if ( !$any ) unset($cols[$c]); };
+	// the resource only when the store has several; entry ids only for administrators
+	if ( count($infos) < 2 ) unset($cols['resource']);
+	if ( !$raw ) unset($cols['id']);
+	$maintext .= "<table class='lx-tbl'><tr>";
+	foreach ( $cols as $label ) $maintext .= "<th>$label</th>";
+	$maintext .= "</tr>";
+	foreach ( $res['rows'] as $r ) {
+		$maintext .= "<tr>";
+		foreach ( $cols as $c => $label ) {
+			$v = (string)($r[$c] ?? '');
+			if ( $c == 'lemma' ) $maintext .= "<td><a href='" . lx_h(lx_entry_url($skey, $r['uid'], array('q' => $q, 'start' => $start))) . "'>" . lx_h($v) . "</a></td>";
+			elseif ( $c == 'segmentation' ) $maintext .= "<td class='mono'>" . lx_h($v) . "</td>";
+			elseif ( $c == 'id' ) $maintext .= "<td class='id'>" . lx_h($v) . "</td>";
+			elseif ( $c == 'resource' ) $maintext .= "<td>" . lx_h($rnames[$v] ?? lx_resname(array(), $v)) . "</td>";
+			elseif ( $c == 'lang' ) $maintext .= "<td>" . lx_h(implode(', ', array_map('lx_langname', explode(' ', $v)))) . "</td>";
+			else $maintext .= "<td>" . lx_h($v) . "</td>";
+		};
+		$maintext .= "</tr>";
+	};
+	$maintext .= "</table><div class='lx-pager'>";
+	if ( $start > 0 ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => max(0, $start - $per)))) . "'>← {%previous}</a>";
+	if ( $start + $per < $n ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => $start + $per))) . "'>{%next} →</a>";
+	$maintext .= "</div>";
+};
+$maintext .= "</section></div></div>";
+?>

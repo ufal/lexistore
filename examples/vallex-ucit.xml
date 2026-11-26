@@ -1,0 +1,24 @@
+<!-- Self-authored test lexeme, shaped after the VALLEX family (lexeme > lexical unit > frame > slot).
+     Element names are simplified; not copied from VALLEX 4.5. -->
+<lexeme id="vx-ucit">
+  <lemma aspect="impf">učit</lemma>
+  <lemma aspect="pf" counterpart="true">naučit</lemma>
+  <lu id="vx-ucit-1">
+    <gloss>předávat někomu znalosti nebo dovednosti</gloss>
+    <frame>
+      <slot functor="ACT"  type="obl" forms="1"/>
+      <slot functor="ADDR" type="obl" forms="4"/>
+      <slot functor="PAT"  type="obl" forms="4 inf že"/>
+    </frame>
+    <example>učit děti matematiku</example>
+    <example>učil ji plavat</example>
+  </lu>
+  <lu id="vx-ucit-2">
+    <gloss>působit jako učitel, vyučovat</gloss>
+    <frame>
+      <slot functor="ACT" type="obl" forms="1"/>
+      <slot functor="LOC" type="typ" forms="na+6 v+6"/>
+    </frame>
+    <example>učí na gymnáziu</example>
+  </lu>
+</lexeme>

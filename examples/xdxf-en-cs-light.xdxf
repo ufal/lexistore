@@ -1,0 +1,32 @@
+<!-- Self-authored test article in XDXF (logical format). Not from any real dictionary. -->
+<xdxf lang_from="ENG" lang_to="CES" format="logical" revision="033">
+<meta_info>
+  <title>Test English-Czech dictionary</title>
+  <abbreviations>
+    <abbr_def><abbr_k>n.</abbr_k><abbr_v>noun</abbr_v></abbr_def>
+    <abbr_def><abbr_k>fig.</abbr_k><abbr_v>figurative</abbr_v></abbr_def>
+  </abbreviations>
+</meta_info>
+<lexicon>
+<ar>
+  <k>light</k>
+  <tr>laɪt</tr>
+  <def>
+    <gr><abbr>n.</abbr></gr>
+    <def>
+      <deftext><dtrn>světlo</dtrn></deftext>
+      <ex type="exm"><ex_orig>turn on the ~</ex_orig><ex_tran>rozsviť světlo</ex_tran></ex>
+      <def><deftext><dtrn>osvětlení</dtrn></deftext></def>
+    </def>
+    <def>
+      <deftext><abbr>fig.</abbr> <dtrn>objasnění</dtrn></deftext>
+      <ex type="exm"><ex_orig>shed ~ on sth</ex_orig><ex_tran>vrhnout světlo na něco</ex_tran></ex>
+    </def>
+  </def>
+  <ar>
+    <k>~ bulb</k>
+    <def><gr><abbr>n.</abbr></gr><deftext><dtrn>žárovka</dtrn></deftext></def>
+  </ar>
+</ar>
+</lexicon>
+</xdxf>
