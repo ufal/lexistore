@@ -3,7 +3,7 @@
 
 Usage:
   vallex2lex.py FILE.xml OUT.lex.jsonl --resource ID [--title T] [--licence L] [--source URL] [--report FILE.tsv]
-                [--lvc-resource ID] [--derived-resource ID] [--url URL]
+                [--lvc-resource ID] [--derived-resource ID] [--url URL] [--short-name NAME]
                 [--parent ID --part NAME --collection-name NAME]   (one part of a dictionary in several files)
 
 Also reads DeriVallex 1.0 (same DTD and namespace; nouns and adjectives derived from VALLEX verbs).
@@ -231,7 +231,7 @@ class Reader:
                 props[prop] = sorted(set(types), key=types.index)
         rv = [r.get("type") for r in kids(lu, "reciprverb")]
         if rv:
-            props["x_reciprverb"] = rv
+            props["reciprverb"] = rv
         rtypes = []
         for r in kids(lu, "reflexverb"):
             rtypes.append(r.get("type"))
@@ -361,6 +361,8 @@ def main(argv):
                              ("url", opt("--url"))) if v}
     if opt("--url"):
         header["resource"]["url"] = opt("--url")
+    if opt("--short-name"):
+        header["resource"]["short_name"] = opt("--short-name")
     links = sorted({t for v in r.decl.values() for t in v.get("links", ())})
     if links:
         header["declares"].setdefault("entry", {})["links"] = links

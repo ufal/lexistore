@@ -334,7 +334,17 @@ function lx_css () {
 .lx-nav{display:flex;justify-content:space-between;gap:1rem;margin:0 0 .5rem;font-size:.95em}
 .lx-fields a{font-family:monospace;font-size:12px;margin-right:8px}
 /* query builder */
-.lxb{margin:.5rem 0;padding:.5rem;border:1px solid #e1e4e8;border-radius:4px;background:#fafbfc}
+/* the query builder: a pop-up over the page (a click beside it or Escape closes it) */
+.lxb{position:fixed;inset:0;background:rgba(20,30,40,.28);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:4vh 12px}
+.lxb[hidden]{display:none}
+.lxb-dialog{background:#fff;border-radius:6px;box-shadow:0 8px 30px rgba(0,0,0,.25);width:min(920px,100%);max-height:90vh;display:flex;flex-direction:column}
+.lxb-bar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid #e1e4e8;background:#fafbfc;border-radius:6px 6px 0 0}
+.lxb-live{flex:1;font-size:12px;color:#333;white-space:pre-wrap;word-break:break-word;max-height:4.5em;overflow:auto}
+.lxb-panel{overflow:auto;padding:8px 12px}
+.lxb-kdesc{font-size:12px;color:#777;margin:0 0 4px}
+.lxb-label.has-desc{text-decoration:underline dotted #aab;cursor:help}
+.lxb .lxb-again{font-size:11px;padding:0 6px;color:#567}
+.lxb .lxb-bar .lx-btn{background:#1a73e8;color:#fff;border-color:#1a73e8;font-size:13px;padding:3px 12px}
 .lxb-group{border-left:3px solid #8ab4f8;padding:2px 0 2px 8px;margin:4px 0}
 .lxb-group.root{border-left:0;padding-left:0}
 .lxb-group .lxb-group .lxb-group{border-color:#c6a0e8}

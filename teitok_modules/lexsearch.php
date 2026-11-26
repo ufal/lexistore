@@ -93,11 +93,20 @@ if ( !isset($st['error']) && $st ) {
 $sc = lx_schema($spath);
 $bjs = is_file(__DIR__ . '/lexsearch-builder.js') ? __DIR__ . '/lexsearch-builder.js' : dirname(__DIR__) . '/Scripts/lexsearch-builder.js';
 // field names as the dictionaries' people give them (display settings), for the builder
-$labels = array(); $disp = lx_display($stores[$skey]);
-foreach ( array_merge(array((array)($disp['fields'] ?? array())), array_map(function ( $r ) { return (array)($r['fields'] ?? array()); }, (array)($disp['resources'] ?? array()))) as $fs )
-	foreach ( $fs as $f => $c ) if ( !isset($labels[$f]) && ($c['label'] ?? '') !== '' ) $labels[$f] = $c['label'];
+// and what the fields and levels are called and what they are (display settings, per resource; the first one wins)
+$labels = array(); $descs = array(); $klabels = array(); $disp = lx_display($stores[$skey]);
+$layers = array_merge(array($disp), array_values((array)($disp['resources'] ?? array())));
+foreach ( $layers as $d ) {
+	foreach ( (array)($d['fields'] ?? array()) as $f => $c ) {
+		if ( !isset($labels[$f]) && ($c['label'] ?? '') !== '' ) $labels[$f] = $c['label'];
+		if ( !isset($descs[$f]) && ($c['description'] ?? '') !== '' ) $descs[$f] = $c['description'];
+	};
+	foreach ( (array)($d['kinds'] ?? array()) as $k => $c ) if ( !isset($klabels[$k]) ) $klabels[$k] = $c;
+};
 if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_LABELS = " . json_encode((object)$labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_DESC = " . json_encode((object)$descs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_KINDS = " . json_encode((object)$klabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n"
 	. file_get_contents($bjs) . "</script>";
 $maintext .= "</section>

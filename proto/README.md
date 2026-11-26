@@ -23,8 +23,13 @@ python3 -I proto/useg2lex.py UniSegments-1.5-public.tar.gz work/uniseg
 python3 -I proto/lexstore.py work/uniseg.db work/uniseg/*.lex.jsonl
 python3 -I proto/vallex2lex.py vallex-verbs-4.5.xml work/vallex/vallex-verbs.lex.jsonl --resource vallex-4.5/verbs --lvc-resource vallex-4.5/lvc-nouns \
     --parent vallex-4.5 --part verbs --collection-name "VALLEX 4.5" --url http://hdl.handle.net/11234/1-4756
-python3 -I proto/vallex2lex.py DeriVallex-1.0.xml work/vallex/derivallex.lex.jsonl --resource derivallex-1.0 --derived-resource vallex-4.5/verbs
-python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/vallex.db work/vallex/*.lex.jsonl
+python3 -I proto/vallex2lex.py vallex-lvc-nouns-4.5.xml work/vallex/vallex-lvc-nouns.lex.jsonl --resource vallex-4.5/lvc-nouns --lvc-resource vallex-4.5/verbs \
+    --parent vallex-4.5 --part "nouns in light verb constructions" --collection-name "VALLEX 4.5" --url http://hdl.handle.net/11234/1-4756
+python3 -I proto/vallex2lex.py DeriVallex-1.0.xml work/vallex/derivallex.lex.jsonl --resource derivallex-1.0 --derived-resource vallex-4.5/verbs \
+    --short-name "DeriVallex 1.0"
+# this order (verbs, nouns, DeriVallex): the entry numbers (uid) in links depend on it
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/vallex.db \
+    work/vallex/vallex-verbs.lex.jsonl work/vallex/vallex-lvc-nouns.lex.jsonl work/vallex/derivallex.lex.jsonl
 python3 -I proto/xdxf2lex.py ~/flexitools/dev/dict-vic1910.xml work/xdxf/vic1910.lex.jsonl --resource tleam-chile/vic1910 --lang es
 python3 -I proto/lexq.py work/uniseg.db 'morph[ position == suffix AND morph == ost ] AND pos is NOUN'
 python3 -I proto/test_examples.py

@@ -185,10 +185,17 @@ headers, the values from the data. On UniSeg this reads every field index
 (`STORE.db.schema.json`), and `--schema` reads that file when it is newer
 than the store.
 
-The builder follows flexicorp's (2026-11-26, second version):
-- **Rows from the start.** Every part shows its main fields as rows to fill
-  in: for an entry its headword fields, then texts and closed fields, up to
-  five. An empty row says nothing. "+ another field" adds the rest.
+The builder follows flexicorp's and BlueSE's (2026-11-26, third version):
+- **A pop-up** over the search page, with the query it writes shown live in
+  its top bar, and Search / Close (or Escape, or a click beside it).
+- **Every level a section, every field a row.** The entry, then its parts,
+  then theirs (for VALLEX: lexical unit > valency slot, example), each with
+  all of its fields; deeper sections start folded. What is filled in one
+  section is one unit: `sense[ class == communication AND slot[ functor ==
+  ADDR ] AND slot[ functor == PAT ] ]`. "+ another" repeats a section (a
+  second slot). Fields with a list of values get the list with counts; a
+  field that is only ever true (VALLEX's idiom) gets yes / any. An empty row
+  says nothing.
 - **Suggestions while typing.** An open field proposes values from the index,
   most frequent first (`lexq.py --suggest FIELD PREFIX`, through
   `lexsearch&act=suggest`; 0.04 s on UniSeg).
@@ -196,8 +203,15 @@ The builder follows flexicorp's (2026-11-26, second version):
   into the form while the builder is open (`lexq.py --parse`, through
   `lexsearch&act=parse`). Where the form cannot show a query (brackets mixing
   AND and OR, modifiers such as `/ignoreCase`), it says so and keeps the text.
-- **Field names and folding.** Fields carry the names the dictionary's people
-  give them in the Settings tab, and a part folds to a one-line summary.
+- **Names and explanations, per dictionary.** Which fields exist comes from
+  the data; what they are called, what they mean and what the levels are
+  called is written per dictionary in its display settings (Settings tab:
+  "Levels" and "Fields", each with a name and a line of explanation). The
+  builder shows the names, the explanation of a level under its title and of
+  a field on its name. A part folds to a one-line summary. The LINDAT
+  project has draft names and explanations for VALLEX and DeriVallex in
+  VALLEX's terms (semantic class, valency slot, …), for its authors to
+  correct.
 
 **Example queries** (2026-11-26) are written per project, in flexicorp's
 format (`cql-example.txt`): `Resources/lex-example.txt` (then

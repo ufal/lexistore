@@ -6,21 +6,32 @@
 // After flexicorp's builder: every main field is a row from the start (fill in what you need, empty rows say nothing),
 // open fields suggest values while typing, a typed or pasted query is read back into the form as far as the form can
 // show it, and a part can be folded to a one-line summary.
+//
+// Every level of the dictionary is a section with all its fields (entry, then its parts, then theirs: sense > slot,
+// example …), as BlueSE and flexicorp show every attribute at once; what is filled in one section is one unit
+// (sense[ class = … AND idiom == true ]). Levels and fields carry the names and explanations the dictionary's people
+// give them (LXB_KINDS, LXB_DESC, display settings). It opens as a pop-up over the search page.
 (function () {
 	var S = window.LXB_SCHEMA, LABELS = window.LXB_LABELS || {}, API = window.LXB_API || '';
+	var DESC = window.LXB_DESC || {}, KINDS = window.LXB_KINDS || {};
 	var box = document.getElementById('lxb'), ta = document.querySelector('#lx-form textarea');
 	if ( !S || !box || !ta ) return;
 
 	var KINDNAME = {entry: 'entry', sense: 'sense', form: 'form', component: 'morph', example: 'example',
 		translation: 'translation', etymology: 'etymology', slot: 'slot'};
 	var PARTWORD = {component: 'morph'};    // the name used in the query
-	var ROWS = 5;                            // rows shown from the start, per part
+	var DEPTH = 2;                           // levels shown as sections below the entry (sense, then slot)
 	function textField ( kind, t ) {
 		if ( t == 'text' && kind == 'example' ) return 'citation';
 		if ( t == 'text' && kind == 'translation' ) return 'translation';
 		return t;
 	}
 	function label ( f ) { return LABELS[f] || LABELS[String(f).toLowerCase()] || f; }
+	function desc ( f ) { return DESC[f] || DESC[String(f).toLowerCase()] || ''; }
+	function kindLabel ( k ) { return (KINDS[k] && KINDS[k].label) || KINDNAME[k] || k; }
+	function kindDesc ( k ) { return (KINDS[k] && KINDS[k].description) || ''; }
+	// a field whose values are only true and false: yes / no
+	function isBool ( f ) { return f && f.closed && f.values && f.values.length && f.values.every(function ( v ) { return v[0] === 'true' || v[0] === 'false'; }); }
 	var OPS = {
 		is: {label: 'is'}, not: {label: 'is not'},
 		word: {label: 'contains the word'}, starts: {label: 'starts with'}, ends: {label: 'ends with'},
@@ -37,10 +48,11 @@
 		k.texts.forEach(function ( t ) { if ( textField(kind, t) == name ) f = {name: name, text: true}; });
 		return f || {name: name};
 	}
-	// the fields a part shows from the start: the headword fields of an entry, then texts, then closed fields
+	// the fields a section shows: all of them (not the source values x_…): the headword fields of an entry first,
+	// then texts, then fields with a list of values, then the open ones
 	function mainFields ( kind ) {
 		var k = kindInfo(kind), out = [];
-		var add = function ( n ) { if ( out.indexOf(n) < 0 && out.length < ROWS ) out.push(n); };
+		var add = function ( n ) { if ( out.indexOf(n) < 0 ) out.push(n); };
 		if ( kind == 'entry' ) ['lemma', 'pos', 'lang'].forEach(function ( n ) { if ( k.fields.some(function ( f ) { return f.name == n; }) ) add(n); });
 		k.texts.forEach(function ( t ) { add(textField(kind, t)); });
 		k.fields.filter(function ( f ) { return !f.source && f.closed; }).forEach(function ( f ) { add(f.name); });
@@ -51,10 +63,26 @@
 		var f = fieldInfo(kind, field);
 		return {type: 'cond', field: f.name || field, op: op || (f.text ? 'word' : 'is'), value: value || '', fixed: !!fixed};
 	}
-	function group ( kind, withRows ) {
-		var g = {type: 'group', kind: kind, join: 'AND', neg: false, items: [], folded: false};
-		if ( withRows !== false ) addRows(g);
+	function group ( kind, withRows, depth ) {
+		var g = {type: 'group', kind: kind, join: 'AND', neg: false, items: [], folded: false, depth: depth || 0};
+		if ( withRows !== false ) { addRows(g); addSections(g); }
 		return g;
+	}
+	// the levels below this one, as sections of their own (to DEPTH below the entry); deeper ones start folded
+	function addSections ( g ) {
+		if ( g.link || g.depth >= DEPTH ) return;
+		kindInfo(g.kind).parts.forEach(function ( p ) {
+			if ( g.items.some(function ( it ) { return it.type == 'group' && !it.link && it.kind == p; }) ) return;
+			var ng = group(p, true, g.depth + 1);
+			ng.folded = ng.depth > 1;
+			g.items.push(ng);
+		});
+	}
+	// after reading a query back: every group gets its rows and the sections it does not have yet
+	function complete ( g, depth ) {
+		g.depth = depth;
+		g.items.forEach(function ( it ) { if ( it.type == 'group' ) complete(it, it.link ? 0 : depth + 1); });
+		addRows(g); addSections(g);
 	}
 	function addRows ( g ) {    // the main fields as rows, those that are not there yet
 		var kind = g.link ? 'entry' : g.kind;
@@ -102,10 +130,11 @@
 		return out;
 	}
 	function update () {
-		if ( fromText ) return;    // the text was typed: leave it as it is
+		if ( fromText ) { showLive(); return; }    // the text was typed: leave it as it is
 		var q = groupText(root);
 		if ( q && countBy ) q += ' ; count by ' + countBy;
 		ta.value = q;
+		showLive();
 	}
 
 	// ── reading a typed query back (lexq --parse): null when the form cannot show it ──
@@ -172,6 +201,7 @@
 			var m = /^count by (\S+)$/i.exec(cmd);
 			if ( cmd && !m ) { setNote('The form cannot show "; ' + cmd + '"; the text is kept as you typed it.'); return; }
 			if ( !fill(g, d.tree, 'entry') ) { setNote('This query has parts the form cannot show (brackets mixing AND and OR, modifiers such as /ignoreCase); the text is kept as you typed it.'); return; }
+			complete(g, 0);
 			root = g; countBy = m ? m[1] : ''; setNote('');
 			fromText = true; render(); fromText = false;
 		}).catch(function () {});
@@ -215,6 +245,16 @@
 	var listN = 0;
 	function valueInput ( kind, c ) {
 		var f = fieldInfo(kind, c.field);
+		if ( isBool(f) ) {
+			var b = el('select', {'aria-label': 'Value'});
+			// "no" only where the data says false: many dictionaries mark only what is true (an idiom), and leave the rest out
+			var has = {}; f.values.forEach(function ( v ) { has[v[0]] = v[1]; });
+			[['', 'any'], ['true', 'yes'], ['false', 'no']].forEach(function ( o ) {
+				if ( o[0] === '' || has[o[0]] ) b.appendChild(el('option', {value: o[0], text: o[1] + (has[o[0]] ? ' (' + has[o[0]].toLocaleString() + ')' : '')}));
+			});
+			b.value = c.value; b.onchange = function () { c.value = b.value; c.op = 'is'; update(); };
+			return b;
+		}
 		if ( f.closed && (c.op == 'is' || c.op == 'not') ) {
 			var s = el('select', {'aria-label': 'Value'});
 			s.appendChild(el('option', {value: '', text: 'any'}));
@@ -257,6 +297,7 @@
 			head.appendChild(el('button', {type: 'button', 'class': 'lxb-fold', title: g.folded ? 'Show' : 'Fold', text: g.folded ? '▸' : '▾',
 				onclick: function () { g.folded = !g.folded; render(); }}));
 		}
+		var kd = g === root || g.link ? '' : kindDesc(g.kind);
 		if ( g === root ) head.appendChild(el('span', {'class': 'lxb-title', text: 'Entries'}));
 		else {
 			var hs = el('select', {'aria-label': 'Has or has not'});
@@ -266,7 +307,10 @@
 			if ( parent && parent.join == 'OR' ) { g.neg = false; hs.options[1].disabled = true; }
 			hs.value = g.neg ? '1' : '0'; hs.onchange = function () { g.neg = hs.value == '1'; update(); };
 			head.appendChild(hs);
-			head.appendChild(el('span', {'class': 'lxb-title', text: g.link ? 'an entry' : (KINDNAME[g.kind] || g.kind)}));
+			head.appendChild(el('span', {'class': 'lxb-title', title: g.link ? '' : kindDesc(g.kind), text: g.link ? 'an entry' : kindLabel(g.kind)}));
+			// a second unit of the same level (another slot, another sense): a section of its own
+			if ( !g.link && parentList ) head.appendChild(el('button', {type: 'button', 'class': 'lxb-again', title: 'another ' + kindLabel(g.kind) + ', with conditions of its own',
+				text: '+ another', onclick: function () { var ng = group(g.kind, true, g.depth); parentList.splice(parentList.indexOf(g) + 1, 0, ng); render(); }}));
 		}
 		if ( g.folded ) {
 			head.appendChild(el('code', {'class': 'lxb-sum', text: groupText(g) || '(no conditions yet)'}));
@@ -280,13 +324,19 @@
 		head.appendChild(js);
 		if ( parentList ) head.appendChild(removeBtn(parentList, g));
 		var body = el('div', {'class': 'lxb-body'});
+		if ( kd ) body.appendChild(el('div', {'class': 'lxb-kdesc', text: kd}));
 		g.items.forEach(function ( it ) {
 			if ( it.type == 'cond' ) {
 				var row = el('div', {'class': 'lxb-row'});
 				var rr = function () { render(); };
 				// a main field has its name as a label; an added condition chooses one
-				row.appendChild(it.fixed ? el('span', {'class': 'lxb-label', title: it.field, text: label(it.field)}) : fieldSelect(kind, it, rr));
-				if ( it.field ) { row.appendChild(opSelect(kind, it)); row.appendChild(valueInput(kind, it)); }
+				var lab = it.fixed ? el('span', {'class': 'lxb-label' + (desc(it.field) ? ' has-desc' : ''), title: desc(it.field) || it.field, text: label(it.field)}) : fieldSelect(kind, it, rr);
+				row.appendChild(lab);
+				if ( it.field ) {
+					// yes / no fields need no comparison
+					if ( !isBool(fieldInfo(kind, it.field)) ) row.appendChild(opSelect(kind, it));
+					row.appendChild(valueInput(kind, it));
+				}
 				row.appendChild(removeBtn(g.items, it));
 				body.appendChild(row);
 			} else body.appendChild(renderGroup(it, g.items, g));
@@ -298,8 +348,8 @@
 		if ( k.parts.length ) {
 			var ps = el('select', {'aria-label': 'Add a part'});
 			ps.appendChild(el('option', {value: '', text: '+ part…'}));
-			k.parts.forEach(function ( p ) { ps.appendChild(el('option', {value: p, text: (KINDNAME[p] || p) + ' (' + (kindInfo(p).units || 0).toLocaleString() + ')'})); });
-			ps.onchange = function () { if ( ps.value ) { g.items.push(group(ps.value)); render(); } };
+			k.parts.forEach(function ( p ) { ps.appendChild(el('option', {value: p, text: kindLabel(p) + ' (' + (kindInfo(p).units || 0).toLocaleString() + ')'})); });
+			ps.onchange = function () { if ( ps.value ) { g.items.push(group(ps.value, true, g.depth + 1)); render(); } };
 			add.appendChild(ps);
 		}
 		if ( k.links.length ) {
@@ -319,11 +369,23 @@
 		body.appendChild(add);
 		return el('div', {'class': 'lxb-group' + (g === root ? ' root' : '')}, [head, body]);
 	}
+	var live = null;
 	function render () {
+		var keep = box.querySelector('.lxb-panel') ? box.querySelector('.lxb-panel').scrollTop : 0;
 		box.innerHTML = '';
+		// the pop-up: a bar with the query as it is now, the form below it
+		var bar = el('div', {'class': 'lxb-bar'}, [
+			el('b', {text: 'Query builder'}),
+			live = el('code', {'class': 'lxb-live'}),
+			el('button', {type: 'button', 'class': 'lx-btn', text: 'Search', onclick: function () { close(); document.getElementById('lx-form').submit(); }}),
+			el('button', {type: 'button', text: 'Close', onclick: function () { close(); }})
+		]);
+		var panel = el('div', {'class': 'lxb-panel'});
 		note = el('div', {'class': 'lxb-note'}); note.style.display = 'none';
-		box.appendChild(note);
-		box.appendChild(renderGroup(root, null, null));
+		panel.appendChild(note);
+		panel.appendChild(renderGroup(root, null, null));
+		var dlg = el('div', {'class': 'lxb-dialog', role: 'dialog', 'aria-label': 'Query builder'}, [bar, panel]);
+		box.appendChild(dlg);
 		// count by: any field of any kind, or the resource
 		var cs = el('select', {'aria-label': 'Count by'});
 		cs.appendChild(el('option', {value: '', text: 'list the entries'}));
@@ -337,9 +399,14 @@
 		});
 		if ( countBy && !seen[countBy] && countBy != 'resource' ) cs.appendChild(el('option', {value: countBy, text: 'count entries per ' + countBy}));
 		cs.value = countBy; cs.onchange = function () { countBy = cs.value; update(); };
-		box.appendChild(el('div', {'class': 'lxb-row lxb-count'}, [el('span', {text: 'Show: '}), cs]));
+		panel.appendChild(el('div', {'class': 'lxb-row lxb-count'}, [el('span', {text: 'Show: '}), cs]));
+		panel.scrollTop = keep;
 		update();
 	}
+	function showLive () { if ( live ) live.textContent = ta.value || '(fill in what you are looking for)'; }
+	function close () { box.setAttribute('hidden', ''); document.getElementById('lxb-toggle').classList.remove('on'); }
+	box.addEventListener('click', function ( ev ) { if ( ev.target === box ) close(); });    // a click beside the pop-up
+	document.addEventListener('keydown', function ( ev ) { if ( ev.key == 'Escape' && !box.hasAttribute('hidden') ) close(); });
 	// the text box: what is typed there is read back into the form while it is open
 	ta.addEventListener('input', function () {
 		if ( box.hasAttribute('hidden') ) return;
@@ -349,7 +416,7 @@
 		var open = box.hasAttribute('hidden');
 		// with a query in the box: show the form without touching the text, then read the text into it
 		if ( open ) { box.removeAttribute('hidden'); if ( ta.value.trim() ) { fromText = true; render(); fromText = false; readText(); } else render(); }
-		else box.setAttribute('hidden', '');
+		else close();
 		this.classList.toggle('on', open);
 	};
 })();
