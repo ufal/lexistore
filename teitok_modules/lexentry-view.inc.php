@@ -49,13 +49,13 @@ function lxv_css () {
 .lxv-para{border-collapse:collapse;font-size:14px;margin:4px 0 10px}
 .lxv-para th{font-weight:normal;color:#567;font-size:12px;text-align:left;padding:3px 12px 3px 4px;border-bottom:1px solid #dde3ea}
 .lxv-para td{padding:3px 14px 3px 4px;border-bottom:1px solid #f0f2f5}
-.lxv-para th.row{border-bottom:1px solid #f0f2f5}
+.lxv-para th.lxv-rowh{border-bottom:1px solid #f0f2f5}
 .lxv-f .m{color:#333}.lxv-f .e{color:#1d6b38;font-weight:600}
 .lxv-f .sep{color:#bbb;margin:0 1px}
 .lxv-cap{font-size:12px;color:#777;margin:2px 0}
 .lxv-fam{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.lxv-fam .col{display:flex;flex-direction:column;gap:3px}
-.lxv-fam .many{display:flex;flex-wrap:wrap;gap:4px;max-width:560px}
+.lxv-fam .lxv-col{display:flex;flex-direction:column;gap:3px}
+.lxv-fam .lxv-many{display:flex;flex-wrap:wrap;gap:4px;max-width:560px}
 .lxv-w{display:inline-block;border:1px solid #cdd5df;border-radius:14px;padding:1px 10px;background:#fff;text-decoration:none}
 .lxv-w.cur{background:#3b4652;color:#fff;border-color:#3b4652;font-weight:600}
 .lxv-w.out{border-style:dashed;color:#777}
@@ -180,7 +180,7 @@ function lxv_grid ( $forms, $fs, $idx, $rowf, $colf, $base, $rowsort = null ) {
 	$o .= "</tr>";
 	foreach ( $rows as $r ) {
 		$rk = implode(' ', $r);
-		$o .= "<tr><th class='row'>" . lx_h($rk) . "</th>";
+		$o .= "<tr><th class='lxv-rowh'>" . lx_h($rk) . "</th>";
 		foreach ( $cols as $c ) $o .= "<td>" . implode(', ', $cell[$rk][implode(' ', $c)] ?? array()) . "</td>";
 		$o .= "</tr>";
 	};
@@ -393,11 +393,11 @@ function lxv_family ( $e, $skey ) {
 	if ( !$bases && !$derivs ) return '';
 	$o = "<h3>{%Word family}</h3><div class='lxv-fam'>";
 	if ( $bases ) {
-		$o .= "<div class='col'>"; foreach ( $bases as $l ) $o .= "<div>" . lxv_target($l, $skey) . "</div>"; $o .= "</div><span class='lxv-arrow'>→</span>";
+		$o .= "<div class='lxv-col'>"; foreach ( $bases as $l ) $o .= "<div>" . lxv_target($l, $skey) . "</div>"; $o .= "</div><span class='lxv-arrow'>→</span>";
 	};
 	$o .= "<span class='lxv-w cur'>" . lx_h(lxv_first($e['props']['lemma'] ?? lxv_word($e['id']))) . "</span>";
 	if ( $derivs ) {
-		$o .= "<span class='lxv-arrow'>→</span><div class='" . (count($derivs) > 4 ? 'many' : 'col') . "'>";
+		$o .= "<span class='lxv-arrow'>→</span><div class='" . (count($derivs) > 4 ? 'lxv-many' : 'lxv-col') . "'>";
 		foreach ( $derivs as $l ) $o .= "<div>" . lxv_wordlink($skey, $l['source'], $l['source_lemma'] ?? lxv_word($l['source_id'])) . "</div>";
 		$o .= "</div>";
 	};
