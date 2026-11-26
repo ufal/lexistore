@@ -284,6 +284,10 @@ the raw parts stay the same. The first module is `lexview-vallex` for VALLEX
   reflexivity, reciprocity, control, class, anything else in the record);
 - functors and classes linking to a search for them.
 
+To compare, the entry page takes `&view=standard` or `&view=NAME` in its URL
+(kept while stepping through entries), and shows a switch ("View: VALLEX ·
+standard") wherever a dictionary has a view of its own.
+
 VALLEX's own web interface has no search route and ids of its own (`nadch1`),
 so linking out would need a mapping built from their site; a local view
 avoids that.

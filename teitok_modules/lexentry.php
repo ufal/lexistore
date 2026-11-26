@@ -2,6 +2,7 @@
 // lexentry (DRAFT): one lexicon entry as a dictionary article, on a page of its own.
 //   index.php?action=lexentry&store=KEY&uid=N[&q=QUERY&start=N]   (q/start: the search to go back to)
 //   index.php?action=lexentry&store=KEY&uid=N&browse=PARAMS        (the browse page to go back to)
+//   …&view=standard | &view=NAME                                     this view instead of the dictionary's own choice
 //   index.php?action=lexentry&store=KEY&uid=N&act=record             the entry's lexjsonl record, as a download
 // The raw parts (source record, technical view, lexjsonl record) are for administrators unless the lexicon's
 // declaration says otherwise (raw="users" or raw="public"; see lex.inc.php).
@@ -18,6 +19,9 @@ $q = (string)($_GET['q'] ?? '');
 $back = $q !== '' ? array('q' => $q, 'start' => (int)($_GET['start'] ?? 0)) : array();
 $browse = (string)($_GET['browse'] ?? '');    // the browse page we came from, as its query string
 if ( $browse !== '' ) { parse_str($browse, $bp); $bp = array_intersect_key($bp, array_flip(array('res', 'at', 'per'))); $back = array('browse' => http_build_query($bp)); };
+// a view asked for in the URL (standard, or a view module's name): kept while stepping through entries
+$askview = preg_match('/^[a-z0-9_-]{1,40}$/', (string)($_GET['view'] ?? '')) ? (string)$_GET['view'] : '';
+if ( $askview !== '' ) $back['view'] = $askview;
 $raw = $stores && lx_can_raw($stores[$skey]);
 
 // the lexjsonl record as a file
@@ -76,8 +80,19 @@ else {
 			. "<pre class='lx-native'>" . lx_h(json_encode($r['record'], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . "</pre></details>";
 	};
 	// the dictionary's own view, when it has one and the module can read this record; else the standard one
-	$vname = (string)($infos[$e['resource']]['view'] ?? '');
-	$views = $vname !== '' ? lx_views() : array();
+	$chosen = (string)($infos[$e['resource']]['view'] ?? '');
+	$vname = $askview !== '' ? ($askview == 'standard' ? '' : $askview) : $chosen;
+	$views = lx_views();
+	// a switch between the dictionary's own view and the standard one, where it has one (to compare them)
+	$alt = $chosen !== '' ? $chosen : ($askview !== '' && $askview != 'standard' ? $askview : '');
+	if ( $alt !== '' && isset($views[$alt]) && !empty($e['native']) ) {
+		$here = array('store' => $skey, 'uid' => $uid) + array_diff_key($back, array('view' => 1));
+		$sw = function ( $v, $label ) use ( $here, $vname ) {
+			$on = ($v == 'standard' ? '' : $v) === $vname;
+			return $on ? "<b>$label</b>" : "<a href='" . lx_h(lx_url($here + array('view' => $v), 'lexentry')) . "'>$label</a>";
+		};
+		$maintext .= "<div class='lx-hint' style='text-align:right;margin:-4px 0 4px'>{%View}: " . $sw($alt, lx_h($views[$alt]['short'] ?? $views[$alt]['label'])) . " · " . $sw('standard', '{%standard}') . "</div>";
+	};
 	$tech = "<p class='lx-note'>" . lx_h($e['resource']) . " · " . lx_h($e['id']) . "</p>" . lx_technical($e, $skey);
 	$own = isset($views[$vname]) && !empty($e['native']) ? lxv_entry_view($views[$vname], $e, $skey, $tech, $raw, $more) : null;
 	if ( $own !== null ) $maintext .= "<section class='lx-panel'>$own</section>";

@@ -11,6 +11,7 @@
 
 $GLOBALS['lx_views']['vallex'] = array(
 	'label' => 'VALLEX (valency frames, as in VALLEX\'s web interface)',
+	'short' => 'VALLEX',
 	'render' => 'lexview_vallex',
 );
 
