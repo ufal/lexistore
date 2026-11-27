@@ -75,6 +75,12 @@ conversion report. An unknown value is left out, never filled with a note.
 | `collection` | the collection's own description, with the same fields (`id`, `short_name`, `title`, `authors`, …); repeated in each part's header, the first one counts |
 | `show` | what is shown under each entry, in order: `name` and any field above (default: `name` only) |
 
+Beside these, a resource can say what its headword is made of:
+
+| field | meaning |
+|---|---|
+| `headword` | the entry props that make up the headword, in the order shown (default `["lemma"]`). VALLEX gives `["lemma", "refl"]`: the headword is "nadchnout se", while `lemma` stays "nadchnout" for searching. It is declared per resource, not per language: Czech valency lexicons list "brát se", a Dutch dictionary has "wassen", and a French one may give `["refl", "lemma"]` for "se laver". The list is always sorted by the lemma first, so "se laver" is filed under L |
+
 A TEITOK project can override any of these per resource without rebuilding
 the store, in its settings:
 `<lexicons><item key="…" path="…"><resource id="…" short_name="…" show="name authors url"/></item></lexicons>`.

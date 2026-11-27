@@ -1,6 +1,6 @@
 <?php
 // The Browse tab of lexsearch: the headword list of a lexicon, page by page (lexq.py --browse over the table hw that
-// headwords.py builds). The order is that of the resource's language (ICU); "all resources" is in ICU root order.
+// headwords.py builds). The order is that of the resource's language (ICU); "all resources" is in their shared language, else ICU root.
 // Expects from lexsearch.php: $stores, $skey, $spath, $st (stats), $tabs; ends the page itself.
 //   &res=R   one resource      &at=N / &after=N / &before=N   a place in the list      &letter=L      &from=WORD (Go to)
 //   &uid=N   an entry to mark  &per=N
@@ -37,7 +37,9 @@ function lx_goto ( $spath, $ra, $word, $lang ) {
 	};
 	return $lo;
 }
-if ( $from !== '' && $at === null && $after === null && $before === null ) $at = lx_goto($spath, $ra, $from, $res !== '' ? $langs[$res] : '');
+// all resources: in their language when they share one (as headwords.py ordered them), else ICU root
+$alllang = count(array_unique(array_values($langs))) == 1 ? (string)reset($langs) : '';
+if ( $from !== '' && $at === null && $after === null && $before === null ) $at = lx_goto($spath, $ra, $from, $res !== '' ? $langs[$res] : $alllang);
 
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Browse}</h2>"
 	. "<span class='lx-hint' id='lx-order'></span></div>"

@@ -344,6 +344,8 @@ def main(argv):
                            "title": opt("--title", clean(head.findtext(NS + "title"))),
                            "version": clean(head.findtext(NS + "version")),
                            "langs": ["cs"], "source": opt("--source", src),
+                           # the reflexive is part of a VALLEX headword: "nadchnout se", not "nadchnout"
+                           "headword": ["lemma", "refl"],
                            "authors": [clean(a.text) for a in head.iter(NS + "author")]},
               "conversion": {"reader": "vallex2lex.py", "mapping": "vallex-default", "mapping_version": "0.1"},
               "ids": {"entry": "source lexeme id", "sense": "source lexical unit id", "slot": "<sense>/<functor>",

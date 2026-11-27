@@ -664,20 +664,56 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None):
     return {"total": len(ids), "rows": rows, "seconds": time.time() - t0}
 
 
+_HW_FIELDS = {}
+
+
+def headword_fields(db, rid):
+    """the props that make up a resource's headword, in order (header resource.headword; default the lemma):
+    VALLEX's ["lemma", "refl"] makes the headword "nadchnout se" while lemma stays "nadchnout" for searching;
+    per resource, not per language: a Dutch dictionary has "wassen", a French one may declare ["refl", "lemma"]"""
+    key = (id(db), rid)
+    if key not in _HW_FIELDS:
+        import json
+        h = db.execute("SELECT header FROM resource WHERE rid = ?", (rid,)).fetchone()
+        f = ((json.loads(h[0]) if h and h[0] else {}).get("resource") or {}).get("headword") or ["lemma"]
+        _HW_FIELDS[key] = [x for x in f if isinstance(x, str)] or ["lemma"]
+    return _HW_FIELDS[key]
+
+
+def headword_of(lemma, props, fields):
+    """the headword shown: the headword props in the resource's order, the lemma at its place ("nadchnout se",
+    "se laver"); a prop without a value is left out. Sorting is by the lemma first (headwords.py)"""
+    parts = []
+    for f in fields:
+        if f == "lemma":
+            parts.append(lemma)
+            continue
+        v = props.get(f)
+        for x in (v if isinstance(v, list) else [v] if v not in (None, "") else []):
+            if str(x) not in ("", "true", "false"):
+                parts.append(str(x))
+    if "lemma" not in fields:
+        parts.insert(0, lemma)
+    return " ".join(p for p in parts if p) if lemma else lemma
+
+
 def entry_row(db, uid):
     """one result line: resource, id, headword, pos, segmentation"""
-    name, lid = db.execute("SELECT r.name, e.lid FROM unit e JOIN resource r ON r.rid = e.rid WHERE e.uid = ?",
-                           (uid,)).fetchone()
+    name, lid, rid = db.execute("SELECT r.name, e.lid, e.rid FROM unit e JOIN resource r ON r.rid = e.rid WHERE e.uid = ?",
+                                (uid,)).fetchone()
+    hwf = headword_fields(db, rid)
     vals = {}
     for f, v in db.execute("SELECT field, value FROM val WHERE eid = ? AND uid = ? AND field IN"
-                           " ('lemma', 'pos', 'segmentation', 'lang')", (uid, uid)):
+                           f" ('lemma', 'pos', 'segmentation', 'lang'{''.join(', ?' for f in hwf if f != 'lemma')})",
+                           (uid, uid, *[f for f in hwf if f != 'lemma'])):
         vals.setdefault(f, []).append(v)
     if "lemma" not in vals:     # a language without lemmatisation: the entry is known by its (first) form
         f = db.execute("SELECT value FROM val WHERE eid = ? AND field = 'form' ORDER BY vid LIMIT 1", (uid,)).fetchone()
         if f:
             vals["lemma"] = [f[0]]
+    lemmas = [headword_of(x, vals, hwf) for x in vals.get("lemma", [])]
     return {"uid": uid, "resource": name, "id": lid,
-            "lemma": " / ".join(vals.get("lemma", [])), "pos": " ".join(vals.get("pos", [])),
+            "lemma": " / ".join(lemmas), "pos": " ".join(vals.get("pos", [])),
             "lang": " ".join(vals.get("lang", [])), "segmentation": " ".join(vals.get("segmentation", []))}
 
 
@@ -704,6 +740,7 @@ def entry_tree(db, uid):
             header = json.loads(header) if header else {}
             res = header.get("resource", {})
             root["resource_info"] = resource_meta(res)
+            root["headword_fields"] = headword_fields(db, rid)
     # the store keeps field names lower-cased; show them as the resource declares them (Case, not case)
     names = {}
     for decl in (header.get("declares") or {}).values():
@@ -849,13 +886,15 @@ def probe(db, lo, hi, k=50, resource=None):
     col, _, where = _scope(rid)
     if hi < 0:
         hi = db.execute(f"SELECT max({col}) FROM hw WHERE {where}", {"rid": rid}).fetchone()[0] or 0
+    # compared with the word the way the list was ordered: by the sort key where it differs from the headword
+    key = "coalesce(skey, value)" if any(c[1] == "skey" for c in db.execute("PRAGMA table_info(hw)")) else "value"
     step = max(1, (hi - lo + 1) // k)
     places = list(range(lo, hi + 1, step))
     if places and places[-1] != hi:
         places.append(hi)
     out = []
     for p in places:
-        v = db.execute(f"SELECT value FROM hw WHERE {where} AND {col} = :p", {"rid": rid, "p": p}).fetchone()
+        v = db.execute(f"SELECT {key} FROM hw WHERE {where} AND {col} = :p", {"rid": rid, "p": p}).fetchone()
         if v:
             out.append([p, v[0]])
     return {"lo": lo, "hi": hi, "probes": out}

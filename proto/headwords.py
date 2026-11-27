@@ -4,12 +4,13 @@
 Usage: headwords.py STORE.db        (re)build the list of an existing store; lexstore.py calls build() itself
 
 Table
-  hw(rid, eid, value, rank, grank, initial, ginitial)
+  hw(rid, eid, value, rank, grank, initial, ginitial, skey)
         one row per headword of an entry: its lemmas, or, for an entry without a lemma (a language
         without lemmatisation), its first form. rank = place within the resource, in the order of
         the resource's language (its first language in the header); grank = place over the whole
-        store (ICU root order, for "all resources"); initial / ginitial = the letter it is filed
-        under in either order, "#" for numbers and symbols, "*" for another script
+        store (for "all resources": the resources' language when they all share one, else ICU root); initial / ginitial = the letter it is filed
+        under in either order, "#" for numbers and symbols, "*" for another script;
+        skey = the sort key when it differs from the headword (lemma first: "laver se" for "se laver")
   hw_meta(rid, method)   how each resource was ordered: "icu:cs 78.3", or "folded" without ICU
 Sidecar
   STORE.db.letters.json   {"": [[letter, count], …], "<resource>": […]}: the letter row, in order
@@ -62,26 +63,61 @@ def collate(lang, words, php=None):
     return _folded(lang, words)
 
 
+def _hw_fields(db):
+    """per resource: the props that make up its headword, in order (header resource.headword, default the lemma)"""
+    out = {}
+    for rid, h in db.execute("SELECT rid, header FROM resource"):
+        f = ((json.loads(h) if h else {}).get("resource") or {}).get("headword") or ["lemma"]
+        out[rid] = [x for x in f if isinstance(x, str)] or ["lemma"]
+    return out
+
+
 def headword_rows(db):
-    """(rid, eid, value) for every lemma of every entry; an entry without a lemma gives its first form"""
+    """(rid, eid, headword, sort key) for every lemma of every entry. The headword has the resource's other
+    headword props at their place (VALLEX "nadchnout se", a French "se laver"); the sort key is the lemma first,
+    then those props, so "se laver" is filed under L. An entry without a lemma gives its first form"""
     rows = db.execute("SELECT e.rid, e.uid, v.value FROM unit e JOIN val v ON v.eid = e.uid AND v.uid = e.uid"
                       " AND v.field = 'lemma' WHERE e.kind = 'entry' ORDER BY v.vid").fetchall()
+    fields = _hw_fields(db)
+    add = defaultdict(dict)
+    for rid, fs in fields.items():
+        for f in fs:
+            if f == "lemma":
+                continue
+            for eid, v in db.execute("SELECT e.uid, v.value FROM unit e JOIN val v ON v.eid = e.uid AND v.uid = e.uid"
+                                     " AND v.field = ? WHERE e.kind = 'entry' AND e.rid = ? ORDER BY v.vid", (f, rid)):
+                if v not in ("", "true", "false"):
+                    add[eid].setdefault(f, []).append(v)
+
+    def make(rid, eid, lemma):
+        if eid not in add:
+            return (rid, eid, lemma, lemma)
+        parts, extra = [], []
+        for f in fields[rid]:
+            vs = [lemma] if f == "lemma" else add[eid].get(f, [])
+            parts += vs
+            if f != "lemma":
+                extra += vs
+        if "lemma" not in fields[rid]:
+            parts.insert(0, lemma)
+        return (rid, eid, " ".join(parts), " ".join([lemma] + extra))
+    rows = [make(*r) for r in rows]
     have = {r[1] for r in rows}
     for rid, eid in db.execute("SELECT rid, uid FROM unit WHERE kind = 'entry'"):
         if eid not in have:
             f = db.execute("SELECT value FROM val WHERE eid = ? AND field = 'form' ORDER BY vid LIMIT 1",
                            (eid,)).fetchone()
             if f:
-                rows.append((rid, eid, f[0]))
+                rows.append((rid, eid, f[0], f[0]))
     return rows
 
 
 def _ranks(rows, lang, idx):
-    """place of each row: by the order of its value in the language, then by entry"""
-    words = sorted({r[2] for r in rows})
+    """place of each row: by the order of its sort key in the language, then by entry"""
+    words = sorted({r[3] for r in rows})
     c = collate(lang, words)
     vr = {w: (c["rank"][i], c["initial"][i]) for i, w in enumerate(words)}
-    order = sorted(idx, key=lambda i: (vr[rows[i][2]][0], rows[i][1]))
+    order = sorted(idx, key=lambda i: (vr[rows[i][3]][0], rows[i][1]))
     return order, vr, c["method"]
 
 
@@ -104,23 +140,26 @@ def build(path, quiet=False):
         order, vr, method = _ranks(rows, langs[rid], idx)
         for k, i in enumerate(order):
             rank[i] = k
-            initial[i] = vr[rows[i][2]][1]
+            initial[i] = vr[rows[i][3]][1]
         meta[rid] = method
         if not quiet:
             print(f"  {names[rid]}\t{len(idx)} headwords\t{method}", flush=True)
-    gorder, gvr, gmethod = _ranks(rows, "", range(len(rows)))
+    # all resources together: in their language when they share one (VALLEX: Czech), else ICU root
+    shared = set(langs.values())
+    gorder, gvr, gmethod = _ranks(rows, shared.pop() if len(shared) == 1 else "", range(len(rows)))
     grank, ginitial = [0] * len(rows), [""] * len(rows)
     for k, i in enumerate(gorder):
         grank[i] = k
-        ginitial[i] = gvr[rows[i][2]][1]
+        ginitial[i] = gvr[rows[i][3]][1]
     db.executescript("""
       DROP TABLE IF EXISTS hw; DROP TABLE IF EXISTS hw_meta;
       DROP INDEX IF EXISTS val_sort;
-      CREATE TABLE hw(rid INT, eid INT, value TEXT, rank INT, grank INT, initial TEXT, ginitial TEXT);
+      CREATE TABLE hw(rid INT, eid INT, value TEXT, rank INT, grank INT, initial TEXT, ginitial TEXT, skey TEXT);
       CREATE TABLE hw_meta(rid INT, method TEXT);
     """)
-    db.executemany("INSERT INTO hw VALUES (?,?,?,?,?,?,?)",
-                   ((r[0], r[1], r[2], rank[i], grank[i], initial[i], ginitial[i]) for i, r in enumerate(rows)))
+    db.executemany("INSERT INTO hw VALUES (?,?,?,?,?,?,?,?)",
+                   ((r[0], r[1], r[2], rank[i], grank[i], initial[i], ginitial[i], r[3] if r[3] != r[2] else None)
+                    for i, r in enumerate(rows)))
     db.executemany("INSERT INTO hw_meta VALUES (?,?)", [(rid, m) for rid, m in meta.items()] + [(None, gmethod)])
     db.executescript("""
       CREATE INDEX hw_r ON hw(rid, rank);

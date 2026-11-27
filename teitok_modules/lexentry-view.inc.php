@@ -395,7 +395,7 @@ function lxv_family ( $e, $skey ) {
 	if ( $bases ) {
 		$o .= "<div class='lxv-col'>"; foreach ( $bases as $l ) $o .= "<div>" . lxv_target($l, $skey) . "</div>"; $o .= "</div><span class='lxv-arrow'>→</span>";
 	};
-	$o .= "<span class='lxv-w cur'>" . lx_h(lxv_first($e['props']['lemma'] ?? lxv_word($e['id']))) . "</span>";
+	$o .= "<span class='lxv-w cur'>" . lx_h(isset($e['props']['lemma']) ? lxv_headword(lxv_first($e['props']['lemma']), $e['props'], $e['headword_fields'] ?? array('lemma')) : lxv_word($e['id'])) . "</span>";
 	if ( $derivs ) {
 		$o .= "<span class='lxv-arrow'>→</span><div class='" . (count($derivs) > 4 ? 'lxv-many' : 'lxv-col') . "'>";
 		foreach ( $derivs as $l ) $o .= "<div>" . lxv_wordlink($skey, $l['source'], $l['source_lemma'] ?? lxv_word($l['source_id'])) . "</div>";
@@ -430,11 +430,23 @@ function lxv_related ( $e, $skey ) {
 	return $o;
 }
 
+// the headword as the resource declares it: its headword props in order, the lemma at its place ("nadchnout se",
+// "se laver"); per resource, since dictionaries of one language differ (lexq.py headword_of does the same)
+function lxv_headword ( $lemma, $p, $fields ) {
+	$parts = array(); if ( !in_array('lemma', $fields, true) ) $parts[] = $lemma;
+	foreach ( $fields as $f ) {
+		if ( $f == 'lemma' ) { $parts[] = $lemma; continue; };
+		foreach ( (array)($p[$f] ?? array()) as $x ) if ( !in_array((string)$x, array('', 'true', 'false'), true) ) $parts[] = (string)$x;
+	};
+	return implode(' ', array_filter($parts, 'strlen'));
+}
+
 // ── the article ──
 // $raw: show the raw parts (technical view, $more, source record); the caller decides who may see them
 function lxv_entry ( $e, $skey, $technical, $raw = true, $more = '' ) {
 	$p = $e['props'];
-	$lemmas = isset($p['lemma']) ? (array)$p['lemma'] : array(lxv_word($e['id']));
+	$hwf = $e['headword_fields'] ?? array('lemma');    // the props the resource's headword is made of (VALLEX: lemma, refl)
+	$lemmas = isset($p['lemma']) ? array_map(function ( $l ) use ( $p, $hwf ) { return lxv_headword($l, $p, $hwf); }, (array)$p['lemma']) : array(lxv_word($e['id']));
 	$o = lxv_css() . "<div class='lxv'><div class='lxv-head'>";
 	$o .= "<span class='lxv-hw'>" . lx_h(array_shift($lemmas)) . "</span>";
 	if ( $lemmas ) $o .= "<span class='lxv-alt'>" . lx_h(implode(', ', $lemmas)) . "</span>";
@@ -442,7 +454,7 @@ function lxv_entry ( $e, $skey, $technical, $raw = true, $more = '' ) {
 	if ( isset($p['pron']) ) $o .= "<span class='lxv-pron'>/" . lx_h(lxv_val($p['pron'])) . "/</span>";
 	if ( isset($p['lang']) ) $o .= "<span class='lxv-lang'>" . lx_h(implode(', ', array_map('lxv_langname', (array)$p['lang']))) . "</span>";
 	$gram = array();
-	foreach ( $p as $k => $v ) if ( !in_array($k, array('lemma', 'pos', 'pron', 'lang', 'segmentation', 'hom'), true) && substr($k, 0, 2) != 'x_' && !lxv_hidden($k) && lxv_prop($k, $v) !== '' ) $gram[] = lxv_prop($k, $v);
+	foreach ( $p as $k => $v ) if ( !in_array($k, array_merge(array('lemma', 'pos', 'pron', 'lang', 'segmentation', 'hom'), $hwf), true) && substr($k, 0, 2) != 'x_' && !lxv_hidden($k) && lxv_prop($k, $v) !== '' ) $gram[] = lxv_prop($k, $v);
 	if ( $gram ) $o .= "<div class='lxv-gram'>" . implode(' · ', $gram) . "</div>";
 	$ri = $e['resource_info'] ?? array();
 	// the line under the head: what the resource asks to be shown (the page builds it: lx_resline), else its name
