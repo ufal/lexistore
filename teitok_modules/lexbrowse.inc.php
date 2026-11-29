@@ -22,6 +22,8 @@ $ra = $res !== '' ? array('--resource', $res) : array();
 
 // Go to: the place of the first headword not before the word, found with the language's collator (as the list was
 // ordered), narrowing the list with a few probes; without intl, lexq's folded approximation
+// as collate.php sorts: leading punctuation left out ("-able" as "able")
+function lx_sortform_b ( $w ) { $t = preg_replace('/^[^\p{L}\p{N}]+/u', '', $w); return $t === '' || $t === null ? $w : $t; }
 function lx_goto ( $spath, $ra, $word, $lang ) {
 	$col = class_exists('Collator') ? collator_create($lang !== '' ? preg_replace('/[-_].*$/', '', $lang) : 'root') : null;
 	if ( !$col ) return null;
@@ -30,7 +32,7 @@ function lx_goto ( $spath, $ra, $word, $lang ) {
 		$p = lx_run($spath, array_merge(array('--probe', (string)$lo, (string)$hi, '--k', '64'), $ra));
 		if ( isset($p['error']) || !$p['probes'] ) return null;
 		$hi = $p['hi']; $prev = null; $first = null;
-		foreach ( $p['probes'] as $x ) { if ( $col->compare($x[1], $word) >= 0 ) { $first = $x[0]; break; }; $prev = $x[0]; };
+		foreach ( $p['probes'] as $x ) { if ( $col->compare(lx_sortform_b($x[1]), lx_sortform_b($word)) >= 0 ) { $first = $x[0]; break; }; $prev = $x[0]; };
 		if ( $first === null ) return $hi + 1;                              // after the last headword
 		if ( $prev === null || $first - $prev <= 1 ) return $first;         // the first probe, or neighbours: found
 		$lo = $prev + 1; $hi = $first;
