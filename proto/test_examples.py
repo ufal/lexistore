@@ -17,6 +17,11 @@ CASES = {
     "light": {"light#NOUN", "light bulb#NOUN"},
     "bulb": {"light bulb#NOUN"},
     "lemma == bulb": set(),
+    "lemma = osvětlení": set(),                                       # LexFCS lemma is the headword
+    "translation = osvětlení": {"light#NOUN"},
+    "entry[ lemma == light ]": {"light#NOUN"},                        # the headword only
+    "entry[ lemma = osvětlení ]": set(),
+    "entry[ lemma == light AND pos is NOUN ]": {"light#NOUN"},
     'lemma == "light bulb"': {"light bulb#NOUN"},
     "lemma == Light": set(),
     "lemma ==/ignoreCase Light": {"light#NOUN"},
@@ -29,7 +34,9 @@ CASES = {
     "sense[ usage = figurative ] AND sense[ translation = osvětlení ]": {"light#NOUN"},
     "sense[ usage = figurative AND translation = osvětlení ]": set(),          # different senses
     "sense[ sense[ translation = osvětlení ] ]": {"light#NOUN"},              # subsense
-    "sense[ pos is NOUN AND translation = žárovka ]": {"light bulb#NOUN"},    # pos inherited
+    "sense[ pos is NOUN AND translation = žárovka ]": {"light bulb#NOUN"},    # pos inherited by the sense
+    "translation[ pos is NOUN ]": set(),                              # a translation does not inherit pos
+    "translation[ lemma = světlo ]": {"light#NOUN"},
     "pos is VERB AND frame[ slot[ functor == ADDR AND forms == 4 ] ]": {"vx-ucit"},
     "frame[ slot[ functor == ADDR ] AND slot[ functor == LOC ] ]": set(),     # different frames
     "frame[ slot[ functor == ACT ] AND slot[ functor == LOC ] ]": {"vx-ucit"},

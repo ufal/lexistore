@@ -12,8 +12,9 @@ Mapping (MAPPINGS.md §4):
 - def -> sense (n = @n, else the path 1, 1.2, …). A def holding only gr (and further defs) is not a sense:
   its gr applies to the defs inside. gr -> `pos` (UD, through the label table below or the file's own
   <abbreviations>), and `x_gr` keeps the label. pos is lifted to the entry when every sense has the same.
-- deftext -> `definition` text; inline note -> `note` text; dtrn -> translation unit (lemma, lang-to);
-  ex (ex_orig / ex_tran) -> example unit, with a translation unit for ex_tran.
+- deftext -> `definition` text; inline note -> `note` text; dtrn -> translation unit (lemma,
+  lang = dtrn/@xml:lang, else lang-to); ex (ex_orig / ex_tran) -> example unit, with a translation
+  unit for ex_tran.
 - kref -> `see` link to the entry with that headword (or reg); several candidates -> one link each,
   `ambiguous`; none -> unresolved with the label. The position stays in the text's `refs`.
 - etm -> etymology unit with the text; etym/@val -> etymology unit with `source_lang` (ISO 639 where known)
@@ -36,7 +37,8 @@ GR = {"n.": "NOUN", "noun": "NOUN", "s.": "NOUN", "v.": "VERB", "verb": "VERB", 
       "sustantivo": "NOUN", "verbo": "VERB", "adjetivo": "ADJ", "adverbio": "ADV", "interjección": "INTJ",
       "pronombre": "PRON", "preposición": "ADP", "conjunción": "CCONJ",
       "locución sustantiva": "NOUN", "locución verbal": "VERB", "locución adjetiva": "ADJ",
-      "locución adverbial": "ADV", "locución interjectiva": "INTJ"}
+      "locución adverbial": "ADV", "locución interjectiva": "INTJ",
+      "name": "PROPN", "proper noun": "PROPN", "det": "DET", "determiner": "DET", "symbol": "SYM"}
 PHRASE = re.compile(r"^(locución|phrase|phr\.)", re.I)
 USAGE = {"fig.": "figurative", "coll.": "colloquial", "colloq.": "colloquial", "inf.": "informal",
          "sl.": "slang", "arch.": "archaic", "obs.": "obsolete", "vulg.": "vulgar", "pej.": "pejorative"}
@@ -184,10 +186,16 @@ class Reader:
                     props["x_abbr"] = a
             defn, notes, lks, refs, dtrns, exs = self.texts_and_refs(dt, headword)
             for j, tr in enumerate(dtrns, 1):
-                units.append(self.unit("translation", f"{sid}/t{j}",
-                                       {"lemma": clean(text_of(tr)), "lang": self.lang_to}))
-            if defn and not dtrns:
-                t = {"type": "definition", "value": defn}
+                lang = tr.get("{http://www.w3.org/XML/1998/namespace}lang") or self.lang_to
+                tp = {"lemma": clean(text_of(tr))}
+                if lang:
+                    tp["lang"] = lang
+                units.append(self.unit("translation", f"{sid}/t{j}", tp))
+            # a deftext that is only a translation (and a usage abbr) stays a translation.
+            # a gloss beside <dtrn> is a definition too; the abbr is already `usage`.
+            gloss = clean(text_of(dt, skip=("note", "ex", "dtrn", "co", "abbr")).replace("~", headword)) if dtrns else defn
+            if gloss:
+                t = {"type": "definition", "value": gloss}
                 if refs:
                     t["refs"] = refs
                 texts.append(t)
@@ -232,7 +240,8 @@ class Reader:
             return []
         lemmas = list(dict.fromkeys(lemmas))
         headword = lemmas[0]
-        props = {"lemma": lemmas if len(lemmas) > 1 else headword, "lang": self.lang}
+        lang = ar.get("{http://www.w3.org/XML/1998/namespace}lang") or self.lang
+        props = {"lemma": lemmas if len(lemmas) > 1 else headword, "lang": lang}
         if regs and regs != [headword]:
             props["reg"] = regs if len(regs) > 1 else regs[0]
         tr = ar.find("tr")

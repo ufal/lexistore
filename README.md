@@ -24,7 +24,7 @@ resource. All names are placeholders.
 | file | what |
 |---|---|
 | [LEXJSONL-SPEC.md](LEXJSONL-SPEC.md) | the canonical file format (draft 0.1) + `lexjsonl.schema.json`, `validate.py` |
-| [QUERY-SPEC.md](QUERY-SPEC.md) | the query language: LexCQL extended with nested parts (draft 0.1) |
+| [QUERY-SPEC.md](QUERY-SPEC.md) | LQL, the lexicon query language: LexCQL plus brackets (draft 0.1) |
 | [MAPPINGS.md](MAPPINGS.md) | per source format: how a reader maps it; shared tag tables; data notes for the maintainers |
 | [proto/README.md](proto/README.md) | the prototype: reader, store builder, query compiler, tests |
 | `examples/` | three hand-written entries next to their sources (UniSeg `učitel`, an XDXF article, a VALLEX-shaped lexeme) |
@@ -78,7 +78,7 @@ The spec has the details.
 | **Own SQLite store, not pando** | lexica are small documents queried with "has a part such that"; pando's strengths (positions, sequences, huge corpora) are not needed, and its gaps (one `having`, regions as hits) are exactly what is needed. Pando stays for links to corpora (frequencies, examples, lemma lists → corpus queries) |
 | **Not SPARQL** | powerful but unusable: every query depends on each dataset's own labels, and there is no standard. Here labels are fixed once, at conversion |
 | **Not PML-TQ, not an invented "LexQL"** | PML-TQ is better but not ideal. LexQL's CQL-looking brackets with another meaning would confuse CQL users |
-| **LexCQL extended with nested parts** | XPath's predicate shape (`sense[ … ]`) on top of the one lexicon query standard. Every LexCQL query stays valid. Brackets mean descendant (not child), and values are inherited from above, so users need not know a dictionary's depth |
+| **LQL, LexCQL plus brackets** | the lexicon query language of these pages. Every LexCQL query stays valid and means what LexFCS says. Brackets name one part (`sense[ … ]`), descendants rather than children, and a value is inherited from above |
 | **Standard JSON query languages only as execution or expert routes** | jq, JSONPath (RFC 9535), SQL/JSON path (PostgreSQL `.**` with GIN indexes) and Mongo `$elemMatch` can do nesting, but none has LexCQL's text semantics (tokenised `=`, accent folding) or inheritance. jq stays useful for checking files |
 
 ## Prototype results (2026-11-25)
@@ -398,7 +398,7 @@ names only.
    - VALLEX 4.5 and DeriVallex 1.0 (done: frames, slots, constructions,
      cross-file and cross-resource links);
    - DeriNet 2.3 (trees, ~1 M lemmas);
-   - CLDF (Dictionary and Wordlist modules, via pycldf);
+   - CLDF: Wordlist module done (`proto/cldf2lex.py`, generic, no pycldf; first run on the rebuilt Swadesh lists, MAPPINGS.md §6); Dictionary module still to do;
    - one sense-rich dictionary (LMF Arabic, TEI, or XDXF from `pw_dict`).
      XDXF reader done, tried on a Chilean slang vocabulary of 1910 (local
      test project `teitok/lexicons-test`);

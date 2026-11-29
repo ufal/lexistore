@@ -41,7 +41,8 @@ $e = ( $stores && $uid ) ? lx_run($stores[$skey]['path'], array('--entry', (stri
 if ( $e && !isset($e['error']) ) {
 	$infos = lx_resinfo($stores[$skey], lx_stats($stores[$skey]['path']));
 	$GLOBALS['lxv_fields'] = lx_fields($stores[$skey], $e['resource']);    // display names of fields, hidden fields
-	$e['resource_line'] = lx_resline($infos[$e['resource']] ?? ($e['resource_info'] ?? array()), $e['resource'], $skey);
+	$lemma = $e['props']['lemma'] ?? '';
+	$e['resource_line'] = lx_resline($infos[$e['resource']] ?? ($e['resource_info'] ?? array()), $e['resource'], $skey, is_array($lemma) ? (string)reset($lemma) : (string)$lemma);
 };
 // the neighbouring headwords in the same resource (lexq --browse order)
 $nb = ( $e && !isset($e['error']) ) ? lx_run($stores[$skey]['path'], array('--neighbours', (string)$uid, '--resource', $e['resource'])) : null;

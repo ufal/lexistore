@@ -63,6 +63,27 @@ def collate(lang, words, php=None):
     return _folded(lang, words)
 
 
+def collate_many(jobs, php=None, chunk=500):
+    """collate() for many (lang, words) at once: one PHP start per chunk instead of one per resource"""
+    php = php or shutil.which("php")
+    out = []
+    for i in range(0, len(jobs), chunk):
+        part = jobs[i:i + chunk]
+        res = None
+        if php:
+            p = subprocess.run([php, os.path.join(HERE, "collate.php")], capture_output=True,
+                               input=json.dumps({"jobs": [{"lang": l, "words": w} for l, w in part]},
+                                                ensure_ascii=False).encode("utf-8"))
+            if p.returncode == 0:
+                res = json.loads(p.stdout)
+                for r in res:
+                    r["method"] = f"icu:{r['locale']} {r['icu']}"
+            else:
+                print(f"  collate.php: {p.stderr.decode('utf-8', 'replace').strip()}; folded order instead", file=sys.stderr)
+        out += res or [_folded(l, w) for l, w in part]
+    return out
+
+
 def _hw_fields(db):
     """per resource: the props that make up its headword, in order (header resource.headword, default the lemma)"""
     out = {}
@@ -136,8 +157,13 @@ def build(path, quiet=False):
     for i, r in enumerate(rows):
         by_rid[r[0]].append(i)
     rank, initial, meta = [0] * len(rows), [""] * len(rows), {}
+    rids = list(by_rid)
+    words_of = {rid: sorted({rows[i][3] for i in by_rid[rid]}) for rid in rids}
+    collated = dict(zip(rids, collate_many([(langs[rid], words_of[rid]) for rid in rids])))
     for rid, idx in by_rid.items():
-        order, vr, method = _ranks(rows, langs[rid], idx)
+        c = collated[rid]
+        vr = {w: (c["rank"][j], c["initial"][j]) for j, w in enumerate(words_of[rid])}
+        order, method = sorted(idx, key=lambda i: (vr[rows[i][3]][0], rows[i][1])), c["method"]
         for k, i in enumerate(order):
             rank[i] = k
             initial[i] = vr[rows[i][3]][1]

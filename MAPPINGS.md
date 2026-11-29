@@ -161,6 +161,14 @@ Chilean slang vocabulary transcribed by the TLEAM-Chile project: 641
 articles, 15 nested. It is another project's data, so it is a local test
 only (`teitok/lexicons-test`).
 
+**Wiktionary** is the same reader. `proto/wiktextract2xdxf.py` turns a
+Kaikki.org Wiktextract JSONL file into this logical XDXF (one `<ar>` per
+part of speech, glosses as senses, IPA in `<tr>`, etymology in `<etm>`,
+redirects as `<kref>`, translations as `<dtrn xml:lang>`). The demo is the
+Simple English extract, in `work/wiktionary/` (62 239 entries). Tools that
+write HTML inside `<def>` (pbdt, and the PocketBook converters) are not this
+shape: this reader would keep the headword and drop the article.
+
 | XDXF | lexjsonl |
 |---|---|
 | `<ar>` | entry. A nested `<ar>` becomes its own entry with `main-entry` / `subentry` links (§1) |
@@ -168,7 +176,7 @@ only (`teitok/lexicons-test`).
 | `<tr>` | `pron` |
 | `<gr><abbr>n.</abbr></gr>` | `pos` through the dictionary's own `<abbreviations>` list (n. = noun → `NOUN`), and `x_gr` keeps `n.` |
 | `<def>` nested in `<def>` | sense, then subsense. The outermost `<def>` that carries only `<gr>` is not a sense of its own |
-| `<dtrn>` | `translation` unit with `lemma` and `lang` (= `lang_to`) |
+| `<dtrn>` | `translation` unit with `lemma` and `lang` (`xml:lang` on the element, otherwise `lang_to`) |
 | `<ex><ex_orig>` / `<ex_tran>` | `example` unit with a text in `lang_from`, holding a `translation` unit with a text in `lang_to` |
 | `<abbr>` labels such as `fig.` | `usage` (expanded through the abbreviation list) plus `x_abbr` |
 | `<kref>` | a `refs` entry in the text, pointing to the target entry |
@@ -274,3 +282,43 @@ VALLEX 4.5, so that its links resolve.
 
 **Open:** `alter/@locatumtype` and `@primary` are not mapped. The licence is
 not checked.
+
+## 6. CLDF Wordlist (`proto/cldf2lex.py`)
+
+Generic: tables and columns are found by their CLDF terms (`dc:conformsTo`, `propertyUrl`), so any CLDF
+Wordlist reads (Lexibank and others), not only ours. First run on the rebuilt Swadesh lists
+(`concepts/swadesh`, 2026-11-28). No pycldf: the reader is standard-library Python.
+
+- **ParameterTable → `concept`**, in a resource of its own (`<ID>/concepts`):
+  - id = the parameter ID;
+  - `gloss` text = Name;
+  - `concepticon` = the Concepticon reference;
+  - a column holding another parameter's ID (e.g. `Same_As`) → a `related` link;
+  - other columns → `x_`.
+- **FormTable rows → one `sense` per entry per concept.** Rows are attestations, not senses: every row that gives a form for a concept attests the same sense, and they are merged into it (the user, 2026-11-28: "keeping multiple copies around is the wrong model").
+  - **Concept identity:** parameters that are one concept in different schemes are joined through `--same-concept COLUMN` (default: the Concepticon reference where filled; for the Swadesh rebuild `Swadesh_207`). The first parameter of a group, in table order, stands for it.
+  - **The sense:** id `<entry>/<concept>`; one `gloss` text (that concept's name); one `concept` link.
+  - **Searchable values on the sense:** only what is searched, as lists without repeats. Sources add values only where they disagree:
+    - `x_doculect_name`;
+    - `pron` (an IPA column, or Segments);
+    - other columns as `x_`, except the `--drop` and `--native` ones (Swadesh: `x_pronunciation_asjp`, `x_transliteration`, `x_transcription`);
+    - `x_source` (the source's title).
+
+    A list of one value is written as that value.
+  - **Provenance in `native`:** the CLDF rows behind an entry are its `native` record (CSV with header): form IDs, doculect IDs, raw values, every parameter it was listed under, source keys. The store keeps it compressed, not as searchable values. The first Swadesh store, with all of that as values, was 1 GB, and simple queries took seconds.
+  - **Notes and sources:** Comment → `note` texts, without repeats. A sense with one source gets the unit's `source`.
+  - **`--drop COL,COL`:** leaves out per-row columns that mean nothing on a merged sense (Swadesh: `Alternative`, `Form_ID_In_Source`). **`--native COL,COL`:** columns kept only in the native record (Swadesh: `Other`).
+  - **Pronunciation is IPA in `pron`.** A pronunciation in another notation stays in its own field, named after the notation (`x_pronunciation_asjp` for ASJP code), and is never put in `pron`. Converting ASJP to IPA (approximate, after ASJP's published code table) is still to do.
+- **LanguageTable (the language)** → resource-level props (LEXJSONL-SPEC §2.2) when a resource is one language (`--split language` or `doculect`):
+  - `lang` (ISO 639-3), `glottocode`, `macroarea`;
+  - with `--resource-props NAME=COLUMN,…`, further columns; a value with ` / ` becomes a list (Swadesh: `family=Family`, `lineage=Classification_Names`, from Glottolog's classification).
+
+  Entries then carry only their word. With `--split none`, the entry keeps `lang` and `x_glottocode`.
+- **Doculect and source names are traces:** they stay in the native record and are not searchable values (the user: "tracking the sources is relevant, but they are only traces, not of primary importance in the DB").
+- **Resources (`--split`):**
+  - `language` (default): one resource per Glottocode, else per doculect, so the headword list sorts in that language's order;
+  - `doculect`: one resource per doculect;
+  - `none`: one resource.
+
+  All parts share `resource.parent`, with the dataset as the `collection`.
+- **Not done:** CLDF Dictionary module (EntryTable/SenseTable), cognate tables, borrowings.

@@ -1,8 +1,10 @@
 <?php
-// The Lexicons tab of lexsearch: all dictionaries of the project, as a lexicographer's list (author, title, year, region,
-// entries), over all its stores; a dictionary in several parts (a collection: VALLEX 4.5, UniSegments 1.5) is one row with
-// its parts under it. A page per dictionary, collection or part shows everything it says about itself (LEXJSONL-SPEC
-// §2.1). Only what the resources and the people responsible for them state; codes only for administrators.
+// The Lexicons tab of lexsearch: all dictionaries of the project, over all its stores. The columns are the project's
+// <lexicons columns="title year publisher region entries">, in that order (the same names as the description fields).
+// Without that setting: author, title, year, region, entries, and a column only when some dictionary has a value.
+// A dictionary in several parts (a collection: VALLEX 4.5, UniSegments 1.5) is one row with its parts under it.
+// A page per dictionary, collection or part shows everything it says about itself (LEXJSONL-SPEC §2.1).
+// Only what the resources and the people responsible for them state; codes only for administrators.
 // Expects from lexsearch.php: $stores, $skey, $raw; ends the page itself.
 //   &tab=lexicons            the list            &tab=lexicons&store=KEY&res=ID     a dictionary, collection or part
 
@@ -94,12 +96,25 @@ usort($rows, function ( $a, $b ) use ( $authors ) {
 	return strcasecmp($authors($a['info']), $authors($b['info'])) ?: strcmp((string)($a['info']['year'] ?? ''), (string)($b['info']['year'] ?? ''))
 		?: strcasecmp(lx_resname($a['info'], $a['id']), lx_resname($b['info'], $b['id']));
 });
-$cols = array('author' => '{%Author}', 'title' => '{%Title}', 'year' => '{%Year}', 'region' => '{%Region}', 'entries' => '{%Entries}');
-$has = array('author' => false, 'year' => false, 'region' => false); $anyregion = false;
-foreach ( $rows as $r ) { $i = $r['info']; if ( $authors($i) !== '' ) $has['author'] = true; if ( !empty($i['year']) ) $has['year'] = true;
-	if ( $region($i) !== '' ) $has['region'] = true; if ( !empty($i['region']) ) $anyregion = true; };
-foreach ( $has as $c => $h ) if ( !$h ) unset($cols[$c]);
-if ( isset($cols['region']) && !$anyregion ) $cols['region'] = '{%Language}';
+// names a project may put in <lexicons columns="…">; the cell is that field of the dictionary, except the ones drawn below
+$labels = array('author' => '{%Author}', 'title' => '{%Title}', 'year' => '{%Year}', 'published' => '{%Published}',
+	'place' => '{%Place}', 'publisher' => '{%Publisher}', 'edition' => '{%Edition}', 'version' => '{%Version}',
+	'region' => '{%Region}', 'langs' => '{%Language}', 'project' => '{%Project}', 'licence' => '{%Licence}', 'entries' => '{%Entries}');
+$plain = array('year', 'published', 'place', 'publisher', 'edition', 'version', 'project', 'licence');
+$anyregion = false; foreach ( $rows as $r ) if ( !empty($r['info']['region']) ) $anyregion = true;
+$asked = trim((string)getset('lexicons/columns', ''));
+if ( $asked !== '' ) {
+	$cols = array();
+	foreach ( preg_split('/[\s,]+/', $asked) as $c ) if ( isset($labels[$c]) ) $cols[$c] = $labels[$c];
+	if ( isset($cols['region']) && !$anyregion ) $cols['region'] = '{%Language}';
+} else {
+	$cols = array('author' => $labels['author'], 'title' => $labels['title'], 'year' => $labels['year'], 'region' => $labels['region'], 'entries' => $labels['entries']);
+	$has = array('author' => false, 'year' => false, 'region' => false);
+	foreach ( $rows as $r ) { $i = $r['info']; if ( $authors($i) !== '' ) $has['author'] = true; if ( !empty($i['year']) ) $has['year'] = true;
+		if ( $region($i) !== '' ) $has['region'] = true; };
+	foreach ( $has as $c => $h ) if ( !$h ) unset($cols[$c]);
+	if ( isset($cols['region']) && !$anyregion ) $cols['region'] = '{%Language}';
+};
 
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Dictionaries}</h2>"
 	. "<span class='lx-hint'>" . count($rows) . "</span></div><table class='lx-tbl lx-list'><tr>";
@@ -127,9 +142,10 @@ foreach ( $rows as $r ) {
 			};
 			$maintext .= "</td>";
 		}
-		elseif ( $c == 'year' ) $maintext .= "<td>" . lx_h($i['year'] ?? '') . "</td>";
 		elseif ( $c == 'region' ) $maintext .= "<td>" . $region($i) . "</td>";
-		else $maintext .= "<td class='num'><a href='" . lx_h($browse($k, $r['parts'] ? '' : $r['id'])) . "' title='{%browse}'>" . number_format($i['entries']) . "</a></td>";
+		elseif ( $c == 'langs' ) $maintext .= "<td>" . $langs($i) . "</td>";
+		elseif ( $c == 'entries' ) $maintext .= "<td class='num'><a href='" . lx_h($browse($k, $r['parts'] ? '' : $r['id'])) . "' title='{%browse}'>" . number_format($i['entries']) . "</a></td>";
+		elseif ( in_array($c, $plain, true) ) $maintext .= "<td>" . lx_h(is_array($i[$c] ?? null) ? implode('; ', $i[$c]) : (string)($i[$c] ?? '')) . "</td>";
 	};
 	$maintext .= "</tr>";
 };

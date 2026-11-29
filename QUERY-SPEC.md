@@ -1,14 +1,21 @@
-# Query language: LexCQL with nested parts (draft 0.1)
+# LQL, the lexicon query language (draft 0.1)
 
-Status: draft, 2026-11-25. Implemented by the prototype `proto/lexq.py`.
-`proto/test_examples.py` holds 38 executable examples that are checked
-against `examples/`. Name provisional ("LexCQL+").
+Status: draft, 2026-11-29. Implemented by `proto/lexq.py`.
+`proto/test_examples.py` checks it against `examples/`.
 
-The language is a **strict extension of LexCQL** (LexFCS 1.0, §4):
+LQL is the query language of these pages. It is a strict extension of
+LexCQL (LexFCS 1.0, §4). The aim is the one CQL has: a handful of signs,
+each with one meaning, which combine into queries nobody has to have
+listed in advance.
 
-- every LexCQL query is valid and means what LexFCS says;
-- brackets add structure;
-- a few additions are listed in §6.
+- every LexCQL query is LQL and means what LexFCS says;
+- brackets name one part of the entry, and the conditions inside them hold together on that part;
+- what LQL adds beyond LexCQL is listed in §6.
+
+A new need is met by combining those signs, or by one new sign with one
+meaning. It is not met by a second spelling in which a sign already in
+use means something else. §10 records an earlier proposal of that kind
+and leaves it unused.
 
 Where this document and LexFCS leave a choice to the endpoint, §3 states
 what we choose.
@@ -115,13 +122,20 @@ aliases:  morph = component   frame = sense   citation = example
 3. **Inheritance.** Inside a bracket, a property condition matches the
    unit's own value, or a value on an enclosing unit (sense group, entry). So
    `sense[ pos is NOUN ]` holds whether `pos` is on the sense or on the
-   entry. Exception: `translation` and `citation` are part-specific fields.
+   entry. A `translation` does not inherit: it is a different word, and in
+   particular it does not take the headword's `pos`. `translation` and
+   `citation` are also part-specific fields.
    Inside a bracket they look *down* into the unit's own translations and
    examples. They do not look up.
 4. **The top level is the entry, and it is flat.** Outside any bracket, a
    field matches anywhere in the entry, exactly as in flat LexFCS. So
    `Case is Loc AND Number is Sing` can be satisfied by two different forms.
    Use `form[ Case is Loc AND Number is Sing ]` for one form.
+   `lemma` stays the headword, as in LexFCS. A translation stores its
+   equivalent in a property of the same name; that value belongs to the
+   `translation` index. `entry[ … ]` restricts some other field to the entry
+   unit's own values. Part-specific fields (`translation`, `citation`) still
+   look down inside `entry[ … ]`.
 5. **The entry is a boundary.** Brackets never reach into another entry. Only
    links do (§5).
 6. **`NOT kind[ q ]`** holds when no such unit exists below the current unit.
@@ -207,10 +221,12 @@ morph[ position == root AND morph == dik ] ; count by resource
 - **Does `position == root` also find `stem`?** See MAPPINGS.md §2.3.
 - **A CQL-style second syntax:** see §10.
 
-## 10. A CQL-style syntax (proposal, not implemented)
+## 10. A second, CQP-like spelling (not LQL)
 
-Proposed 2026-11-25. Our own pages (TEITOK, KonText) have users who already
-write CWB CQL.
+Proposed 2026-11-25, and not adopted. LQL keeps LexCQL's signs (§1–§8).
+The notes below sketch a different spelling, with CQP's `&` and a `=` that
+is a regular expression. `lemma = "cat"` would then mean two things, so
+this spelling is not LQL. It stays here as a record of the option.
 
 **Direction (2026-11-26, leaning, not final).** There are two options:
 

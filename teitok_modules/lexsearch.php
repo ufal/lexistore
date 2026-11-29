@@ -45,18 +45,19 @@ if ( $tab == 'browse' ) { require __DIR__ . '/lexbrowse.inc.php'; return; };
 
 if ( $tab == 'help' ) {
 	$maintext .= "<section class='lx-panel lx-help'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Query syntax}</h2></div>
-	<p>Queries are LexCQL with nested parts. A query finds entries.</p><dl>
-	<dt>učitel</dt><dd>a word in the headword</dd>
-	<dt>lemma == učitel</dt><dd>the exact value; <code>=</code> matches a word in the value and ignores case</dd>
+	<p>Queries are written in LQL, the lexicon query language. A query finds entries. With no brackets it is LexCQL, and it means the same thing on a LexFCS endpoint. Brackets do what <code>within</code> does in CQL: the conditions inside them hold on one and the same part.</p><dl>
+	<dt><i>word</i></dt><dd>a word in the headword</dd>
+	<dt>lemma == <i>word</i></dt><dd>the exact value; <code>=</code> matches a word in the value and ignores case</dd>
 	<dt>pos is NOUN</dt><dd>a UD value</dd>
-	<dt>translation =/ignoreAccents svetlo</dt><dd>modifiers: <code>/ignoreAccents</code>, <code>/regexp</code>, <code>/lang=cs</code></dd>
-	<dt>form[ Case is Loc AND Number is Plur ]</dt><dd>one part of the entry meets all conditions in the brackets; parts are
-	<code>sense</code>, <code>form</code>, <code>morph</code>, <code>example</code>, <code>translation</code>, <code>etymology</code>, <code>frame</code>, <code>slot</code></dd>
+	<dt>translation =/ignoreAccents <i>word</i></dt><dd>modifiers: <code>/ignoreAccents</code>, <code>/regexp</code>, <code>/lang=cs</code></dd>
+	<dt>form[ Case is Loc AND Number is Plur ]</dt><dd>one part meets every condition in the brackets. Parts are
+	<code>entry</code>, <code>sense</code>, <code>form</code>, <code>morph</code>, <code>example</code>, <code>translation</code>, <code>etymology</code>, <code>frame</code>, <code>slot</code>.
+	<code>entry[ … ]</code> is the entry's own values. <code>lemma</code> is always the headword</dd>
 	<dt>frame[ slot[ functor == ADDR ] ]</dt><dd>brackets nest</dd>
 	<dt>pos is VERB AND NOT frame[ slot[ functor == LOC ] ]</dt><dd>no such part</dd>
-	<dt>derived-from[ lemma == učit ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
+	<dt>derived-from[ lemma == <i>word</i> ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
 	<dt>pos is NOUN ; count by lang</dt><dd>counts the entries found per value of a field, or <code>; count by resource</code></dd>
-	</dl><p>{%The fields a lexicon has are listed under Lexicons.}</p></section></div></div>";
+	</dl><p>{%Which fields, parts and links a lexicon has differs per lexicon: they are listed under Lexicons, and its own examples are on the Search tab.}</p></section></div></div>";
 	return;
 }
 
@@ -68,10 +69,10 @@ $examples = lx_examples($skey);
 
 // the search panel
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Search}</h2>
-	<span class='lx-hint'><button type='button' class='lx-tab' id='lxb-toggle'>{%Query builder}</button> {%LexCQL with nested parts} · <a href='" . lx_h($tabs['Help']) . "'>{%syntax}</a></span></div>
+	<span class='lx-hint'><button type='button' class='lx-tab' id='lxb-toggle'>{%Query builder}</button> {%LQL} · <a href='" . lx_h($tabs['Help']) . "'>{%syntax}</a></span></div>
 	<form method='get' action='index.php' id='lx-form'>
 	<input type='hidden' name='action' value='lexsearch'><input type='hidden' name='store' value='" . lx_h($skey) . "'>
-	<textarea name='q' rows='3' placeholder='e.g. lemma == učitel   or   morph[ position == suffix AND morph == ost ]'>" . lx_h($q) . "</textarea>
+	<textarea name='q' rows='3' placeholder='" . lx_h($examples ? '{%e.g.} ' . preg_replace('/\s+/', ' ', $examples[0][1]) : '{%a word, or an LQL query}') . "'>" . lx_h($q) . "</textarea>
 	<div class='lx-hint'>{%Enter to search} · {%Shift+Enter for a new line}</div>
 	<div class='lxb' id='lxb' hidden></div>
 	<div class='lx-row'><label>{%Entries per page} <select name='per'>";

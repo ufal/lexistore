@@ -11,7 +11,7 @@ Usage: lexfcs.py STORE.db search QUERY [--offset N] [--limit N] [--resources ID,
        lexfcs.py STORE.db catalog --id ID [--label LABEL] [--resources ID,ID] [--ref TEMPLATE] [--script PATH]
            a whole FQS catalogue row with that block (for `fqs corpora upsert-json`), served at /lexfcs
 
-The query is strict LexCQL: our extension (part[ … ], ^link[ … ], "; count by") is refused as unsupported.
+The query is strict LexCQL. LQL beyond that (part[ … ], ^link[ … ], "; count by") is refused as unsupported.
 Errors come back as {"error": message, "kind": syntax | index | relation | unsupported}, for SRU diagnostics.
 Field names follow LexFCS (§3.2); what the store has that LexFCS cannot say (word forms with their
 features, valency frames, morph types) is not in this view.
@@ -36,7 +36,7 @@ def strict(query):
     """refuse what LexCQL does not have (the store's own extension)"""
     for kind, v in lexq.lex(query):
         if kind == "sym" and v in ("[", "]"):
-            raise QueryError("nested parts (part[ … ]) are an extension of this endpoint's store, not LexCQL", "unsupported")
+            raise QueryError("nested parts (part[ … ]) are LQL, not LexCQL", "unsupported")
         if kind == "sym" and v == ";":
             raise QueryError("commands (; count by …) are not LexCQL", "unsupported")
         if kind == "word" and v.startswith("^"):
@@ -70,7 +70,7 @@ def fields(db, resources=None):
         out.append("phonetic")
     if has_prop("segmentation"):
         out.append("segmentation")
-    if has_text("definition"):
+    if has_text("definition") or has_text("gloss"):   # glosses are searched as definitions (lexq)
         out.append("definition")
     if has_kind("translation"):
         out.append("translation")
@@ -111,6 +111,10 @@ def entry(db, uid, ref=None):
 
     for v in _vals(p.get("lemma", [])):
         add("lemma", v, **{"xml:lang": lang})
+    if not p.get("lemma") and e.get("kind") == "concept":   # a concept is shown by its label, not its id
+        t = next((t for t in e.get("texts", []) if t["type"] in ("gloss", "definition")), None)
+        if t:
+            add("lemma", t["value"], **{"xml:lang": t.get("lang") or lang})
     add("entryId", e.get("id"))
     for v in _vals(p.get("pron", [])):
         add("phonetic", v)

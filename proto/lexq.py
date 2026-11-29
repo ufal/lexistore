@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Query a lexicon store with LexCQL extended by nested parts (prototype).
+"""Query a lexicon store with LQL, the lexicon query language (prototype).
+
+LQL is LexCQL plus brackets. A query with no brackets is LexCQL.
 
 Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql]
        lexq.py STORE.db --entry UID        the entry containing unit UID, rebuilt as JSON
+       lexq.py STORE.db --concepts [--resource R]   every concept: id, label, props, how many units link to it
+       lexq.py STORE.db --concept ID [--resource R] the words linked to concept ID: resource, headword, the
+                                           linking unit's props (one query for a map of the concept)
        lexq.py STORE.db --record UID       the same entry as a lexjsonl record (as the reader wrote it, nearly)
        lexq.py STORE.db --browse [--at N | --letter L | --start WORD | --after N | --before N] [--limit N] [--resource R]
                                            a page of the headword list (N: a place in the list, from a page)
@@ -26,13 +31,18 @@ Language (README §5.3):
                      translation, etymology, slot; aliases morph = component, frame = sense,
                      citation = example). Inside the brackets, conditions hold on that part,
                      or on a value it inherits from an enclosing part.
+    entry[ … ]       the entry's own values, not values on the parts below it. Part-specific
+                     fields (translation, citation) still look down.
     link[ … ]        follow a link from this part's subtree to a target entry (derived-from,
                      subentry, main-entry, see, …);  ^link[ … ] follows it backwards.
     NOT part[ … ]    no such part;   a NOT b  =  a and not b
     ; count by FIELD | resource       instead of a list of entries
   At the top level (outside brackets) a field matches anywhere in the entry, as in flat LexFCS.
+  lemma is the headword only: a translation unit's lemma is the translation index, not a second headword.
 """
 import difflib
+import fnmatch
+from collections import Counter
 import json
 import re
 from collections import defaultdict
@@ -44,6 +54,14 @@ import zlib
 
 KINDS = {"sense", "form", "component", "example", "translation", "etymology", "slot"}
 KIND_ALIAS = {"morph": "component", "frame": "sense", "citation": "example"}
+# entry[ … ] is the entry unit's own values. "entry" (the top level) stays flat: a field matches
+# anywhere in the entry, which is where a translation's lemma is also called lemma.
+ENTRY_OWN = "entry:own"
+
+
+def _at_entry(level):
+    """the top level, flat or restricted to the entry unit's own values"""
+    return level == "entry" or level == ENTRY_OWN
 TEXT_TYPES = {"definition", "gloss", "text", "note"}
 UD_PREFIXES = ("https://universaldependencies.org/u/pos/", "https://universaldependencies.org/u/feat/")
 
@@ -153,13 +171,13 @@ class Parser:
         inner = self.expr()
         self.expect("]")
         low = name.lower()
-        if low in KINDS or low in KIND_ALIAS:
+        if low == "entry" or low in KINDS or low in KIND_ALIAS:
             return ("PART", KIND_ALIAS.get(low, low), inner)
         back = low.startswith("^")
         link = low[1:] if back else low
         if link in self.part_names:
             return ("LINK", link, back, inner)
-        known = sorted(KINDS | set(KIND_ALIAS) | self.part_names)
+        known = sorted(KINDS | set(KIND_ALIAS) | self.part_names | {"entry"})
         hint = difflib.get_close_matches(link, known, 3)
         raise QueryError(f"unknown part or link {name!r}" + (f"; did you mean {', '.join(hint)}?" if hint else
                                                               f"; known: {', '.join(known)}"))
@@ -233,9 +251,15 @@ class Meta:
     def __init__(self, db):
         self.props, self.texts, self.links, self.entry_props = {"segmentation"}, set(), set(), set()
         self.kinds = set()      # unit kinds the resources declare (sense, example, translation, etymology, …)
-        for (h,) in db.execute("SELECT header FROM resource"):
+        # resource-level props (header resource.props): what holds for every entry of a resource, stated once
+        # (a resource that is one language: lang, glottocode, family, lineage). field -> rid -> [values]
+        self.res = {}
+        for rid, h in db.execute("SELECT rid, header FROM resource"):
             import json
-            dec = json.loads(h).get("declares", {})
+            hj = json.loads(h)
+            for k, v in ((hj.get("resource") or {}).get("props") or {}).items():
+                self.res.setdefault(k.lower(), {})[rid] = [str(x) for x in (v if isinstance(v, list) else [v])]
+            dec = hj.get("declares", {})
             for kind, d in dec.items():
                 self.kinds.add(kind)
                 self.kinds.update(d.get("units", []))
@@ -279,6 +303,11 @@ class Compiler:
             return [("prop", "lemma", None)]
         if n == "any":
             return [("prop", None, None), ("text", None, None)]
+        if n in self.meta.res:
+            out = [("res", n, None)]
+            if n in self.meta.props:
+                out.append(("prop", n, None))
+            return out
         if n == "phonetic":
             return [("prop", "pron", None)]
         if n == "translation":
@@ -287,13 +316,18 @@ class Compiler:
             return [("text", "text", "example")]
         if n == "etymology" and "etymology" in self.meta.kinds:
             return [("text", None, "etymology")]
+        if n == "definition":   # a gloss is a short definition: LexFCS `definition` covers both (wordlists, glossaries)
+            types = [t for t in ("definition", "gloss") if t in self.meta.texts]
+            if not types:
+                raise QueryError("no resource in this store has 'definition' or 'gloss' texts", "index")
+            return [("text", t, None) for t in types]
         if n in TEXT_TYPES:
             if n not in self.meta.texts:
                 raise QueryError(f"no resource in this store has {n!r} texts", "index")
             return [("text", n, None)]
         if n in self.meta.props:
             return [("prop", n, None)]
-        known = sorted(self.meta.props | self.meta.texts | {"any", "lemma", "phonetic", "translation", "citation", "example"})
+        known = sorted(self.meta.props | self.meta.texts | set(self.meta.res) | {"any", "lemma", "phonetic", "translation", "citation", "example"})
         hint = difflib.get_close_matches(n, known, 3)
         raise QueryError(f"unknown field {name!r}" + (f"; did you mean {', '.join(hint)}?" if hint else ""), "index")
 
@@ -387,9 +421,39 @@ class Compiler:
         lang = mods.get("lang")
         if not lang or lang is True:
             return ""
-        la = self.alias("lv")
-        return (f" AND EXISTS (SELECT 1 FROM val {la} WHERE {la}.eid = {eid_expr} AND {la}.kind = 'entry'"
-                f" AND {la}.field = 'lang' AND {la}.norm = {self.p(norm(lang))})")
+        la, ue = self.alias("lv"), self.alias("ue")
+        rl = self.res_in(sorted(r for r, vs in self.meta.res.get("lang", {}).items() if norm(lang) in map(norm, vs)))
+        return (f" AND (EXISTS (SELECT 1 FROM val {la} WHERE {la}.eid = {eid_expr} AND {la}.kind = 'entry'"
+                f" AND {la}.field = 'lang' AND {la}.norm = {self.p(norm(lang))})"
+                f" OR EXISTS (SELECT 1 FROM unit {ue} WHERE {ue}.uid = {eid_expr} AND {ue}.rid IN ({rl})))")
+
+    def res_rids(self, name, rel, mods, term):
+        """resources whose header prop `name` matches: the same relations as for values (val_match)"""
+        icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
+        iacc = bool(mods.get("ignoreaccents")) and not mods.get("respectaccents")
+        if mods.get("regexp"):
+            rx = re.compile(term, re.I if icase else 0)
+            ok = (lambda v: any(rx.search(t) for t in re.findall(r"\w+", v))) if rel == "=" else (lambda v: bool(rx.search(v)))
+        elif rel == "is":
+            ok = lambda v: norm(v) == norm(term)  # noqa: E731
+        else:
+            pat, wild, lit = unescape(term)
+            f = fold if iacc else (norm if icase or rel == "==" else (lambda x: x))
+            if rel == "<>":
+                ok = lambda v: v != lit  # noqa: E731
+            elif rel == "==":
+                g = re.compile(fnmatch.translate(f(pat))) if wild else None
+                ok = (lambda v: bool(g.match(f(v)))) if wild else (lambda v: f(v) == f(lit) and (icase or iacc or v == lit))
+            else:
+                toks = re.findall(r"[\w*?\[\]]+", f(pat))
+                if not toks:
+                    raise QueryError(f"no word in search term {term!r}")
+                rxs = [re.compile(fnmatch.translate(t)) for t in toks]
+                ok = lambda v: all(any(r.match(w) for w in re.findall(r"\w+", f(v))) for r in rxs)  # noqa: E731
+        return sorted(rid for rid, vals in self.meta.res.get(name, {}).items() if any(ok(v) for v in vals))
+
+    def res_in(self, rids):
+        return ",".join(str(r) for r in rids) or "NULL"
 
     def prop_where(self, v, name, kind, rel, mods, term, correlated):
         w = self.val_match(v, rel, mods, term, correlated)
@@ -400,6 +464,12 @@ class Compiler:
         if kind:
             w += f" AND {v}.kind = {self.p(kind)}"
         return w + self.lang_cond(mods, f"{v}.eid")
+
+    def _headword(self, v, name, kind, level):
+        """LexFCS `lemma` is the entry's headword. A flat query must not also match the lemma property of a translation."""
+        if level == "entry" and name == "lemma" and not kind:
+            return f" AND {v}.kind = 'entry'"
+        return ""
 
     def text_where(self, x, a, name, kind, rel, mods, term):
         w = self.text_match(x, rel, mods, term)
@@ -433,8 +503,12 @@ class Compiler:
         sub = Compiler(self.db, self.meta)
         sub.estimating = True
         for kind_src, name, kind in self.resolve(index):
-            if kind_src == "prop":
+            if kind_src == "res":
+                sql = (f"SELECT count(*) FROM (SELECT 1 FROM unit WHERE kind = {sub.p(level)}"
+                       f" AND rid IN ({sub.res_in(sub.res_rids(name, rel, mods, term))}) LIMIT {cap})")
+            elif kind_src == "prop":
                 w = sub.prop_where("v", name, kind, rel, mods, term, correlated=False)
+                w += sub._headword("v", name, kind, level)
                 sql = f"SELECT count(*) FROM (SELECT 1 FROM val v WHERE {w} LIMIT {cap})"
             else:
                 w = sub.text_where("x", "a", name, kind, rel, mods, term)
@@ -457,6 +531,10 @@ class Compiler:
                 drivable = [(self.est(conj[i][1], level, BIGCAP) if e >= CAP and e < INF else e, i) for e, i in drivable]
             _, best = min(drivable)
             pos = [i for i, (neg, n) in enumerate(conj) if not neg]
+            if len(pos) > 1 and all(not neg for neg, _ in conj) and max(e for e, _ in drivable) < CAP:
+                # every set is moderate: computing each once and intersecting beats checking each candidate (a
+                # per-candidate check re-runs a full-text match: 1.4 s against 0.015 s on the Swadesh store)
+                return " INTERSECT ".join(f"SELECT id FROM ({self.gen(conj[i][1], level)})" for i in pos)
             if min(drivable)[0] >= BROAD and all(not neg for neg, _ in conj):
                 # every condition is broad: intersecting the sets beats checking each of many candidates
                 return " INTERSECT ".join(f"SELECT id FROM ({self.gen(conj[i][1], level)})" for i in pos)
@@ -470,9 +548,17 @@ class Compiler:
             return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level)} AND NOT ({self.pred(node[1], level, c)})"
         if op == "PART":
             _, kind, inner = node
+            if kind == "entry":
+                # the entry's own values, not a descendant entry
+                s = self.gen(inner, ENTRY_OWN)
+                if _at_entry(level):
+                    return s
+                p = self.alias("p")
+                return (f"SELECT {p}.uid AS id FROM unit {p} WHERE {p}.kind = {self.p(level)}"
+                        f" AND {p}.eid IN ({s})")
             d = self.alias("d")
             s = self.gen(inner, kind)
-            if level == "entry":
+            if _at_entry(level):
                 return f"SELECT {d}.eid AS id FROM unit {d} WHERE {d}.uid IN ({s})"
             p = self.alias("p")
             return (f"SELECT {p}.uid AS id FROM unit {d} JOIN unit {p} ON {p}.uid BETWEEN {d}.eid AND {d}.uid - 1"
@@ -490,7 +576,7 @@ class Compiler:
                 frm = f"link {la} JOIN unit {sa} ON {sa}.uid = {la}.uid JOIN unit {ta} ON {ta}.uid = {la}.target"
                 where = f"{la}.type = {self.p(link)} AND {ta}.eid IN ({s})"
                 anchor = sa
-            if level == "entry":
+            if _at_entry(level):
                 return f"SELECT {anchor}.eid AS id FROM {frm} WHERE {where}"
             p = self.alias("p")
             return (f"SELECT {p}.uid AS id FROM {frm} JOIN unit {p} ON {p}.uid BETWEEN {anchor}.eid AND {anchor}.uid"
@@ -510,11 +596,20 @@ class Compiler:
         _, index, rel, mods, term = node
         sels = []
         for kind_src, name, kind in self.resolve(index):
+            if kind_src == "res":
+                u = self.alias("u")
+                sels.append(f"SELECT {u}.uid AS id FROM unit {u} WHERE {u}.kind = {self.p(level)}"
+                            f" AND {u}.rid IN ({self.res_in(self.res_rids(name, rel, mods, term))})")
+                continue
             if kind_src == "prop":
                 v = self.alias("v")
                 w = self.prop_where(v, name, kind, rel, mods, term, correlated=False)
-                if level == "entry":
-                    sels.append(f"SELECT {v}.eid AS id FROM val {v} WHERE {w}")
+                if level == "entry" or (level == ENTRY_OWN and kind):
+                    # flat, or a part-specific field (translation, citation), which looks down.
+                    # LexFCS lemma is the headword: not a translation unit's lemma property.
+                    sels.append(f"SELECT {v}.eid AS id FROM val {v} WHERE {w}{self._headword(v, name, kind, level)}")
+                elif level == ENTRY_OWN:
+                    sels.append(f"SELECT {v}.uid AS id FROM val {v} WHERE {w} AND {v}.kind = 'entry'")
                 elif kind:   # part-specific field: the value sits below the part
                     p = self.alias("p")
                     sels.append(f"SELECT {p}.uid AS id FROM val {v} JOIN unit {p} ON {p}.uid BETWEEN {v}.eid AND {v}.uid"
@@ -522,16 +617,20 @@ class Compiler:
                 else:        # own value, or inherited from an enclosing unit
                     u = self.alias("u")
                     sels.append(f"SELECT {v}.uid AS id FROM val {v} WHERE {w} AND {v}.kind = {self.p(level)}")
-                    w2 = self.prop_where(v, name, kind, rel, mods, term, correlated=False)
-                    sels.append(f"SELECT {u}.uid AS id FROM val {v} JOIN unit {u} ON {u}.uid > {v}.uid AND {u}.uid <= {v}.last"
-                                f" WHERE {w2} AND {v}.last > {v}.uid AND {u}.kind = {self.p(level)}")
+                    # a translation is another word: it does not inherit the headword's pos, lemma or lang
+                    if level != "translation":
+                        w2 = self.prop_where(v, name, kind, rel, mods, term, correlated=False)
+                        sels.append(f"SELECT {u}.uid AS id FROM val {v} JOIN unit {u} ON {u}.uid > {v}.uid AND {u}.uid <= {v}.last"
+                                    f" WHERE {w2} AND {v}.last > {v}.uid AND {u}.kind = {self.p(level)}")
             else:
                 x, a = self.alias("x"), self.alias("a")
                 w = self.text_where(x, a, name, kind, rel, mods, term)
                 frm = f"text {x} JOIN unit {a} ON {a}.uid = {x}.uid"
                 w += self.lang_cond(mods, f"{a}.eid")
-                if level == "entry":
+                if level == "entry" or (level == ENTRY_OWN and kind):
                     sels.append(f"SELECT {a}.eid AS id FROM {frm} WHERE {w}")
+                elif level == ENTRY_OWN:
+                    sels.append(f"SELECT {a}.uid AS id FROM {frm} WHERE {w} AND {a}.kind = 'entry'")
                 elif kind:
                     p = self.alias("p")
                     sels.append(f"SELECT {p}.uid AS id FROM {frm} JOIN unit {p} ON {p}.uid BETWEEN {a}.eid AND {a}.uid"
@@ -553,6 +652,10 @@ class Compiler:
             return f"NOT ({self.pred(node[1], level, c)})"
         if op == "PART":
             _, kind, inner = node
+            if kind == "entry":
+                e = self.alias("e")
+                return (f"EXISTS (SELECT 1 FROM unit {e} WHERE {e}.uid = {c}.eid"
+                        f" AND ({self.pred(inner, ENTRY_OWN, e)}))")
             d = self.alias("d")
             return (f"EXISTS (SELECT 1 FROM unit {d} WHERE {d}.uid > {c}.uid AND {d}.uid <= {c}.last"
                     f" AND {d}.kind = {self.p(kind)} AND ({self.pred(inner, kind, d)}))")
@@ -572,21 +675,32 @@ class Compiler:
         _, index, rel, mods, term = node
         ors = []
         for kind_src, name, kind in self.resolve(index):
+            if kind_src == "res":
+                ors.append(f"{c}.rid IN ({self.res_in(self.res_rids(name, rel, mods, term))})")
+                continue
             if kind_src == "prop":
                 v = self.alias("v")
                 w = self.prop_where(v, name, kind, rel, mods, term, correlated=True)
-                if level == "entry":            # flat: anywhere in the entry
-                    scope = f"{v}.eid = {c}.uid"
+                if level == "entry" or (level == ENTRY_OWN and kind):
+                    scope = f"{v}.eid = {c}.uid{self._headword(v, name, kind, level)}"          # flat, or a part-specific field looking down
+                elif level == ENTRY_OWN:
+                    scope = f"{v}.uid = {c}.uid"          # the entry unit's own value
                 elif kind:                      # part-specific field: below the part
                     scope = f"{v}.eid = {c}.eid AND {v}.uid BETWEEN {c}.uid AND {c}.last"
+                elif level == "translation":  # the equivalent's own values, not the headword's
+                    scope = f"{v}.uid = {c}.uid"
                 else:                           # own or inherited
                     scope = f"{v}.eid = {c}.eid AND {v}.uid <= {c}.uid AND {v}.last >= {c}.uid"
                 ors.append(f"EXISTS (SELECT 1 FROM val {v} WHERE {scope} AND {w})")
             else:
                 x, a = self.alias("x"), self.alias("a")
                 w = self.text_where(x, a, name, kind, rel, mods, term)
-                if level == "entry" or kind:
+                if level == ENTRY_OWN and not kind:
+                    scope = f"{a}.uid = {c}.uid"
+                elif level == "entry" or level == ENTRY_OWN or kind:
                     scope = f"{x}.uid BETWEEN {c}.uid AND {c}.last"
+                elif level == "translation":
+                    scope = f"{a}.uid = {c}.uid"
                 else:
                     scope = f"{x}.uid BETWEEN {c}.eid AND {c}.uid AND {a}.last >= {c}.uid"
                 ors.append(f"EXISTS (SELECT 1 FROM text {x} JOIN unit {a} ON {a}.uid = {x}.uid WHERE {scope} AND {w}"
@@ -636,6 +750,16 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None):
             if field == "resource":
                 rows = db.execute(f"SELECT r.name, count(*) FROM unit e JOIN resource r ON r.rid = e.rid"
                                   f" WHERE e.uid IN ({s}) GROUP BY r.name ORDER BY 2 DESC", params).fetchall()
+            elif field in meta.res and field not in meta.props:
+                vals = meta.res[field]
+                if any(len(v) > 1 for v in vals.values()):
+                    raise QueryError(f"count by {field}: {field} is a list (each entry belongs to several of its values,"
+                                     f" so the counts would overlap); count by a field with one value per resource", "unsupported")
+                per = db.execute(f"SELECT e.rid, count(*) FROM unit e WHERE e.uid IN ({s}) GROUP BY e.rid", params).fetchall()
+                agg = Counter()
+                for rid, k in per:
+                    agg[vals.get(rid, ["(none)"])[0]] += k
+                rows = agg.most_common(50)
             else:
                 src = c.resolve(field)
                 if src[0][0] != "prop" or src[0][2] or src[0][1] is None:
@@ -830,7 +954,10 @@ def _lemma(db, uid):
                        " ORDER BY field = 'form', vid LIMIT 1", (eid, u)).fetchone()
         if r:
             return r[0] if u == uid or not n else f"{r[0]} {n}"
-    return None
+    # no word: a concept (or another unit) is shown by its label, the first gloss or definition
+    r = db.execute("SELECT value FROM text WHERE uid = ? AND type IN ('gloss', 'definition')"
+                   " ORDER BY type = 'definition', tid LIMIT 1", (uid,)).fetchone()
+    return r[0] if r else None
 
 # ── browsing: the headword list ──
 # Table hw (headwords.py, built with the store): every headword of an entry with its place in its resource
@@ -997,7 +1124,7 @@ def stats(db):
         n = counts.get(rid, 0)
         r = hd.get("resource", {})
         res.append({"name": name, "entries": n, "licence": r.get("licence"), "langs": r.get("langs", []),
-                    "info": resource_meta(r)})
+                    "info": resource_meta(r), "props": r.get("props") or {}})   # props: resource-level fields (§2.2)
     return {"resources": res, "fields": sorted(meta.props), "texts": sorted(meta.texts),
             "links": sorted(meta.links)}
 
@@ -1047,8 +1174,80 @@ def schema(db):
         kinds[kind] = {"units": units.get(kind, 0), "fields": fields, "texts": sorted(d["texts"]),
                        "parts": sorted(k for k in d["units"] if k in decl or k in units),
                        "links": sorted(d["links"])}
+    # resource-level fields (header props): searchable on every entry of the resource, values from the headers
+    res = defaultdict(Counter)
+    for rid, h in db.execute("SELECT rid, header FROM resource"):
+        for k, v in ((json.loads(h).get("resource") or {}).get("props") or {}).items():
+            for x in (v if isinstance(v, list) else [v]):
+                res[k][str(x)] += 1
+    if res:
+        ent = kinds.setdefault("entry", {"units": units.get("entry", 0), "fields": [], "texts": [], "parts": [], "links": []})
+        for k, vals in sorted(res.items()):
+            f = {"name": k, "closed": len(vals) <= CLOSED, "source": False, "level": "resource"}
+            if f["closed"]:
+                f["values"] = [[v, n] for v, n in vals.most_common()]
+            ent["fields"].append(f)
     links = sorted({t for d in decl.values() for t in d["links"]})
     return {"kinds": kinds, "links": links, "closed_limit": CLOSED}
+
+
+def concepts(db, resource=None):
+    """every concept with its label (first gloss/definition), props, and how many units link to it"""
+    import json
+    where, args = "u.kind = 'concept'", []   # (the kind index: concepts are few)
+    if resource:
+        where += " AND u.rid = (SELECT rid FROM resource WHERE name = ?)"
+        args.append(resource)
+    out = []
+    for uid, eid, lid, rname in db.execute(f"SELECT u.uid, u.eid, u.lid, r.name FROM unit u JOIN resource r ON r.rid = u.rid"
+                                           f" WHERE {where} ORDER BY u.uid", args):
+        props = {f: (v if len(v) > 1 else v[0]) for f, v in _props(db, uid, eid).items()}
+        n = db.execute("SELECT count(*) FROM link WHERE target = ? AND type = 'concept'", (uid,)).fetchone()[0]
+        out.append({"id": lid, "resource": rname, "label": _lemma(db, uid) or lid, "props": props, "linked": n})
+    return out
+
+
+def _props(db, uid, eid):
+    p = defaultdict(list)
+    for f, v in db.execute("SELECT field, value FROM val INDEXED BY val_eid WHERE eid = ? AND uid = ? ORDER BY vid", (eid, uid)):
+        p[f].append(v)
+    return p
+
+
+def concept_words(db, cid, resource=None):
+    """the words linked to concept CID (its id in the store): per word its resource, headword and the props of the
+    linking unit (a sense: transliteration, variants, pronunciation …). One query for a whole map of a concept."""
+    args = [cid]
+    rwhere = ""
+    if resource:
+        rwhere = " AND c.rid = (SELECT rid FROM resource WHERE name = ?)"
+        args.append(resource)
+    c = db.execute(f"SELECT c.uid, c.eid FROM unit c INDEXED BY unit_kind WHERE c.kind = 'concept' AND c.lid = ?{rwhere}",
+                   args).fetchone()   # few concepts: through the kind index (unit.lid has none after the build)
+    if not c:
+        raise QueryError(f"no concept {cid!r}", "index")
+    # one join: each linking unit with its entry's lemma and its own props
+    words, at = [], {}
+    for su, eid, rname, uid, f, v in db.execute(
+            "SELECT s.uid, s.eid, r.name, v.uid, v.field, v.value FROM link l INDEXED BY link_target"
+            " JOIN unit s ON s.uid = l.uid JOIN resource r ON r.rid = s.rid"
+            " LEFT JOIN val v INDEXED BY val_eid ON v.eid = s.eid AND (v.uid = s.uid OR (v.uid = s.eid AND v.field = 'lemma'))"
+            " WHERE l.type = 'concept' AND l.target = ? ORDER BY r.name, s.eid, s.uid, v.vid", (c[0],)):
+        w = at.get(su)
+        if w is None:
+            w = at[su] = {"resource": rname, "uid": eid, "lemma": None, "props": defaultdict(list)}
+            words.append(w)
+        if f is None:
+            continue
+        if uid == eid and f == "lemma" and uid != su:
+            w["lemma"] = w["lemma"] or v
+        else:
+            w["props"][f].append(v)
+    for w in words:
+        w["lemma"] = w["lemma"] or (w["props"].pop("lemma", [None])[0])
+        w["props"] = {f: (vs if len(vs) > 1 else vs[0]) for f, vs in w["props"].items()}
+    return {"concept": {"id": cid, "label": _lemma(db, c[0]) or cid,
+                        "props": {f: (v if len(v) > 1 else v[0]) for f, v in _props(db, c[0], c[1]).items()}}, "words": words}
 
 
 def main(argv):
@@ -1062,6 +1261,12 @@ def main(argv):
     try:
         if argv[1] == "--entry":
             print(json.dumps(entry_tree(db, int(argv[2])), ensure_ascii=False))
+            return 0
+        if argv[1] == "--concepts":
+            print(json.dumps(concepts(db, opt("--resource", None)), ensure_ascii=False))
+            return 0
+        if argv[1] == "--concept":
+            print(json.dumps(concept_words(db, argv[2], opt("--resource", None)), ensure_ascii=False))
             return 0
         if argv[1] == "--record":
             print(json.dumps(record(db, int(argv[2])), ensure_ascii=False))

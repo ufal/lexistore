@@ -90,6 +90,21 @@ The TEITOK pages also read a display file next to the store
 resource and per collection, plus display names of fields and fields not shown. It is not part
 of the lexjsonl format.
 
+### 2.2 Resource-level properties
+
+`resource.props` holds properties that are true of **every entry** of the resource, stated once instead of on each entry. The typical case is a resource that is one language:
+
+```json
+"props": {"lang": "fin", "glottocode": "finn1318", "macroarea": "Eurasia",
+          "family": "Uralic", "lineage": ["Uralic", "Finnic", "Coastal Finnic", "Neva", "North Finnic", "Nuclear Finnish"]}
+```
+
+- **Values:** strings, or lists of strings, as in entry `props`.
+- **Searching:** a query on such a field selects the resources, then their entries (`family = Uralic`, `lineage = Finnic`, `lang is fin`).
+- **Counting:** `; count by FIELD` is allowed for a field with one value per resource (`family`). It is refused for a list (`lineage`), because an entry would be counted once per value.
+- **Name clashes:** an entry prop of the same name in another resource is searched as well.
+- **First use:** the CLDF reader (`--resource-props`) on the Swadesh lists. Language, Glottocode and family moved from 486,000 entries to 2,443 headers, and the store went from 842 to 433 MB.
+
 ## 3. Entry
 
 ```json

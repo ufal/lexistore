@@ -219,7 +219,7 @@ function lx_langname ( $code ) {
 }
 // the line under an entry: the name, and what `show` asks for, in that order
 // (the name links to the dictionary's page in the Lexicons tab)
-function lx_resline ( $info, $id, $skey = '' ) {
+function lx_resline ( $info, $id, $skey = '', $lemma = '' ) {
 	$name = lx_h(lx_resname($info, $id));
 	if ( $skey !== '' ) $name = "<a href='" . lx_h(lx_url(array('store' => $skey, 'tab' => 'lexicons', 'res' => $id))) . "'>$name</a>";
 	$parts = array();
@@ -227,7 +227,11 @@ function lx_resline ( $info, $id, $skey = '' ) {
 		if ( $f == 'name' ) { $parts[] = $name; continue; };
 		$v = $info[$f] ?? null;
 		if ( $v === null || $v === '' || $v === array() ) continue;
-		if ( $f == 'url' ) { $parts[] = "<a href='" . lx_h($v) . "' rel='noopener'>" . lx_h($info['url_label'] ?? '{%source}') . "</a>"; continue; };
+		if ( $f == 'url' ) {
+			// entry_url is a pattern with {lemma}: an online dictionary's page for this word, rather than the whole edition
+			$href = ( $lemma !== '' && !empty($info['entry_url']) ) ? str_replace('{lemma}', rawurlencode(str_replace(' ', '_', $lemma)), $info['entry_url']) : $v;
+			$parts[] = "<a href='" . lx_h($href) . "' rel='noopener'>" . lx_h($info['url_label'] ?? '{%source}') . "</a>"; continue;
+		};
 		if ( $f == 'title' ) { $parts[] = lx_rich($v); continue; };
 		if ( $f == 'contributors' ) continue;
 		$parts[] = lx_h(is_array($v) ? implode('; ', $v) : $v);
@@ -274,7 +278,7 @@ function lx_run ( $store, $args, $timeout = 120 ) {
 
 // what a store holds (resources, fields), cached per store file version
 function lx_stats ( $spath ) {
-	$cache = "tmp/lex-stats2-" . md5($spath . @filemtime($spath)) . ".json";
+	$cache = "tmp/lex-stats3-" . md5($spath . @filemtime($spath)) . ".json";   // 3: with resource props
 	$st = is_file($cache) ? json_decode(file_get_contents($cache), true) : null;
 	if ( !$st ) { $st = lx_run($spath, array('--stats')); if ( !isset($st['error']) && is_dir('tmp') ) @file_put_contents($cache, json_encode($st)); };
 	return $st;
