@@ -101,6 +101,7 @@ function lx_resinfo ( $store, $st ) {
 			$i['collection'] = $c;
 		};
 		$i['entries'] = $r['entries'] ?? 0;
+		if ( !empty($r['props']) ) $i['props'] = $r['props'];   // resource-level fields (a language's family, coordinates): not part of the description
 		$out[$r['name']] = $i;
 	};
 	return $out;

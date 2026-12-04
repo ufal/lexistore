@@ -9,11 +9,14 @@ Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql]
        lexq.py STORE.db --concept ID [--resource R] the words linked to concept ID: resource, headword, the
                                            linking unit's props (one query for a map of the concept)
        lexq.py STORE.db --record UID       the same entry as a lexjsonl record (as the reader wrote it, nearly)
-       lexq.py STORE.db --browse [--at N | --letter L | --start WORD | --after N | --before N] [--limit N] [--resource R]
-                                           a page of the headword list (N: a place in the list, from a page)
-       lexq.py STORE.db --probe LO HI [--k K] [--resource R]   K headwords spread over places LO..HI (HI -1: the end)
-       lexq.py STORE.db --neighbours UID [--resource R]  the headwords before and after an entry
-       lexq.py STORE.db --letters [--resource R]   the letter row, in order, with counts
+       lexq.py STORE.db --browse [--at N | --letter L | --start WORD | --after N | --before N] [--limit N] [--resource R] [--lang L]
+                                           a page of the headword list (N: a place in the list, from a page);
+                                           --lang: only headwords of language L, over all resources (or of
+                                           --resource), in L's order
+       lexq.py STORE.db --probe LO HI [--k K] [--resource R] [--lang L]   K headwords spread over places LO..HI (HI -1: the end)
+       lexq.py STORE.db --neighbours UID [--resource R] [--lang L]  the headwords before and after an entry
+       lexq.py STORE.db --letters [--resource R] [--lang L]   the letter row, in order, with counts
+       lexq.py STORE.db --languages        the languages of the headword list, with counts per resource
        lexq.py STORE.db --parse QUERY      the query's structure as JSON (for a query builder)
        lexq.py STORE.db --suggest FIELD PREFIX [--kind KIND] [--limit N]   values starting with PREFIX
        lexq.py STORE.db --stats            resources and declared fields, as JSON
@@ -978,27 +981,57 @@ def _rid(db, resource):
     return r[0]
 
 
-def _scope(rid):
-    """the column of the place, the letter column and the condition for one resource or all"""
-    return ("rank", "initial", "rid = :rid") if rid is not None else ("grank", "ginitial", "1")
+def _scope(sc):
+    """the column of the place, the letter column and the condition for a selection (rid, lang): the whole
+    store, one resource, one language over all resources, or one language of one resource"""
+    rid, lang = sc
+    if lang is None:
+        return ("rank", "initial", "rid = :rid") if rid is not None else ("grank", "ginitial", "1")
+    if rid is None:
+        return "lrank", "linitial", "lang = :lang"
+    return "rlrank", "linitial", "rid = :rid AND lang = :lang"
 
 
-def _hw_rows(db, rid, cond, params, desc, limit):
-    col, ini, where = _scope(rid)
+def _sel(db, resource, lang):
+    """the selection (rid, lang) for --resource / --lang"""
+    if lang and not any(c[1] == "lang" for c in db.execute("PRAGMA table_info(hw)")):
+        raise QueryError("this store's headword list has no languages yet: run proto/headwords.py on it again")
+    return _rid(db, resource), (lang or None)
+
+
+def _p(sc, **kw):
+    return {"rid": sc[0], "lang": sc[1], **kw}
+
+
+def languages(db):
+    """the languages of the headword list, with counts, overall and per resource"""
+    _has_hw(db)
+    if not any(c[1] == "lang" for c in db.execute("PRAGMA table_info(hw)")):
+        return {"languages": []}
+    per = defaultdict(dict)
+    for lang, name, n in db.execute("SELECT h.lang, r.name, count(*) FROM hw h JOIN resource r ON r.rid = h.rid"
+                                    " GROUP BY 1, 2"):
+        per[lang or ""][name] = n
+    return {"languages": [{"lang": lg, "headwords": sum(rs.values()), "resources": rs}
+                          for lg, rs in sorted(per.items(), key=lambda x: -sum(x[1].values()))]}
+
+
+def _hw_rows(db, sc, cond, params, desc, limit):
+    col, ini, where = _scope(sc)
     order = "DESC" if desc else "ASC"
     return db.execute(f"SELECT {col}, eid, value FROM hw WHERE {where} AND {cond.replace('PLACE', col)}"
-                      f" ORDER BY {col} {order} LIMIT :lim", {**params, "rid": rid, "lim": limit}).fetchall()
+                      f" ORDER BY {col} {order} LIMIT :lim", _p(sc, lim=limit, **params)).fetchall()
 
 
-def place_of(db, rid, word):
+def place_of(db, sc, word):
     """the place of the first headword not before WORD, comparing case and accents folded: an approximation
     of the language's order (the pages find the exact place with ICU through --probe)"""
-    col, _, where = _scope(rid)
-    lo, hi = 0, (db.execute(f"SELECT max({col}) FROM hw WHERE {where}", {"rid": rid}).fetchone()[0] or 0) + 1
+    col, _, where = _scope(sc)
+    lo, hi = 0, (db.execute(f"SELECT max({col}) FROM hw WHERE {where}", _p(sc)).fetchone()[0] or 0) + 1
     w = fold(word)
     while lo < hi:
         mid = (lo + hi) // 2
-        v = db.execute(f"SELECT value FROM hw WHERE {where} AND {col} = :m", {"rid": rid, "m": mid}).fetchone()
+        v = db.execute(f"SELECT value FROM hw WHERE {where} AND {col} = :m", _p(sc, m=mid)).fetchone()
         if v is not None and fold(v[0]) < w:
             lo = mid + 1
         else:
@@ -1006,13 +1039,13 @@ def place_of(db, rid, word):
     return lo
 
 
-def probe(db, lo, hi, k=50, resource=None):
+def probe(db, lo, hi, k=50, resource=None, lang=None):
     """K headwords spread evenly over the places LO..HI: for a binary search with a real collator (the pages)"""
     _has_hw(db)
-    rid = _rid(db, resource)
-    col, _, where = _scope(rid)
+    sc = _sel(db, resource, lang)
+    col, _, where = _scope(sc)
     if hi < 0:
-        hi = db.execute(f"SELECT max({col}) FROM hw WHERE {where}", {"rid": rid}).fetchone()[0] or 0
+        hi = db.execute(f"SELECT max({col}) FROM hw WHERE {where}", _p(sc)).fetchone()[0] or 0
     # compared with the word the way the list was ordered: by the sort key where it differs from the headword
     key = "coalesce(skey, value)" if any(c[1] == "skey" for c in db.execute("PRAGMA table_info(hw)")) else "value"
     step = max(1, (hi - lo + 1) // k)
@@ -1021,21 +1054,23 @@ def probe(db, lo, hi, k=50, resource=None):
         places.append(hi)
     out = []
     for p in places:
-        v = db.execute(f"SELECT {key} FROM hw WHERE {where} AND {col} = :p", {"rid": rid, "p": p}).fetchone()
+        v = db.execute(f"SELECT {key} FROM hw WHERE {where} AND {col} = :p", _p(sc, p=p)).fetchone()
         if v:
             out.append([p, v[0]])
     return {"lo": lo, "hi": hi, "probes": out}
 
 
-def browse(db, start=None, after=None, before=None, limit=50, resource=None, at=None, letter=None):
+def browse(db, start=None, after=None, before=None, limit=50, resource=None, at=None, letter=None, lang=None):
     """a page of the headword list, from: a place (at), a letter, a word (start, approximate), or after or
-    before a place; places are numbers within the resource (or the whole store)"""
+    before a place; places are numbers within the selection: the whole store, a resource, a language
+    (over all resources, in that language's order) or a language of a resource"""
     _has_hw(db)
     t0 = time.time()
-    rid = _rid(db, resource)
-    col, ini, where = _scope(rid)
+    sc = _sel(db, resource, lang)
+    rid = sc[0]
+    col, ini, where = _scope(sc)
     if before is not None:
-        rows = _hw_rows(db, rid, "PLACE < :p", {"p": int(before)}, True, limit + 1)
+        rows = _hw_rows(db, sc, "PLACE < :p", {"p": int(before)}, True, limit + 1)
         more_before, rows, more_after = len(rows) > limit, rows[:limit][::-1], True
     else:
         if after is not None:
@@ -1043,52 +1078,60 @@ def browse(db, start=None, after=None, before=None, limit=50, resource=None, at=
         elif at is not None:
             p = int(at)
         elif letter:
-            r = db.execute(f"SELECT min({col}) FROM hw WHERE {where} AND {ini} = :l", {"rid": rid, "l": letter}).fetchone()
+            r = db.execute(f"SELECT min({col}) FROM hw WHERE {where} AND {ini} = :l", _p(sc, l=letter)).fetchone()
             p = r[0] if r and r[0] is not None else 0
         else:
-            p = place_of(db, rid, start or "")
-        rows = _hw_rows(db, rid, "PLACE >= :p", {"p": p}, False, limit + 1)
+            p = place_of(db, sc, start or "")
+        rows = _hw_rows(db, sc, "PLACE >= :p", {"p": p}, False, limit + 1)
         more_after, rows = len(rows) > limit, rows[:limit]
         more_before = bool(rows) and rows[0][0] > 0
         if not rows and p > 0:       # past the end: the last page
-            return browse(db, before=p, limit=limit, resource=resource)
+            return browse(db, before=p, limit=limit, resource=resource, lang=lang)
     out = []
     for place, eid, value in rows:
         r = entry_row(db, eid)
         r["headword"], r["place"] = value, place
         out.append(r)
-    method = db.execute("SELECT method FROM hw_meta WHERE rid IS ?", (rid,)).fetchone()
+    if any(c[1] == "lang" for c in db.execute("PRAGMA table_info(hw_meta)")):
+        # a language of one resource is ordered the way that language is over the whole store
+        method = db.execute("SELECT method FROM hw_meta WHERE rid IS ? AND lang IS ?",
+                            (None if lang else rid, lang or None)).fetchone()
+    else:
+        method = db.execute("SELECT method FROM hw_meta WHERE rid IS ?", (rid,)).fetchone()
     return {"rows": out, "prev": out[0]["place"] if out and more_before else None,
             "next": out[-1]["place"] if out and more_after else None,
             "order": method[0] if method else None, "seconds": time.time() - t0}
 
 
-def neighbours(db, uid, resource=None):
-    """the headwords before and after an entry (at the place of its first headword) in its resource"""
+def neighbours(db, uid, resource=None, lang=None):
+    """the headwords before and after an entry (at the place of its first headword) in the selection"""
     _has_hw(db)
-    rid = _rid(db, resource)
-    col, _, where = _scope(rid)
-    r = db.execute(f"SELECT min({col}) FROM hw WHERE eid = :e AND {where}", {"e": uid, "rid": rid}).fetchone()
+    sc = _sel(db, resource, lang)
+    col, _, where = _scope(sc)
+    r = db.execute(f"SELECT min({col}) FROM hw WHERE eid = :e AND {where}", _p(sc, e=uid)).fetchone()
     if not r or r[0] is None:
         return {"prev": None, "next": None}
-    p = browse(db, before=r[0], limit=1, resource=resource)["rows"]
-    n = browse(db, after=r[0], limit=1, resource=resource)["rows"]
+    p = browse(db, before=r[0], limit=1, resource=resource, lang=lang)["rows"]
+    n = browse(db, after=r[0], limit=1, resource=resource, lang=lang)["rows"]
     return {"place": r[0], "prev": p[0] if p else None, "next": n[0] if n else None}
 
 
-def letters(db, resource=None, path=None):
+def letters(db, resource=None, path=None, lang=None):
     """the letter row: letters in order with their counts (the sidecar headwords.py writes, else counted now)"""
     import json
     import os
     _has_hw(db)
-    rid = _rid(db, resource)
-    if path:
+    sc = _sel(db, resource, lang)
+    key = ("@" + lang) if lang and not resource else (None if lang else resource or "")
+    if path and key is not None:
         side = os.path.realpath(path) + ".letters.json"
         if os.path.isfile(side) and os.path.getsize(side) > 2 and os.path.getmtime(side) >= os.path.getmtime(path):
-            return {"letters": json.load(open(side, encoding="utf-8")).get(resource or "", [])}
-    col, ini, where = _scope(rid)
+            d = json.load(open(side, encoding="utf-8"))
+            if key in d:
+                return {"letters": d[key]}
+    col, ini, where = _scope(sc)
     rows = db.execute(f"SELECT {ini}, count(*), min({col}) FROM hw WHERE {where} GROUP BY 1 ORDER BY 3",
-                      {"rid": rid}).fetchall()
+                      _p(sc)).fetchall()
     return {"letters": [[c, n] for c, n, _ in rows]}
 
 
@@ -1274,18 +1317,23 @@ def main(argv):
         if argv[1] == "--browse":
             num = lambda k: int(opt(k, None)) if opt(k, None) is not None else None   # noqa: E731
             res = browse(db, opt("--start", None), num("--after"), num("--before"), int(opt("--limit", 50)),
-                         opt("--resource", None), num("--at"), opt("--letter", None))
+                         opt("--resource", None), num("--at"), opt("--letter", None), opt("--lang", None))
             print(json.dumps(res, ensure_ascii=False))
             return 0
         if argv[1] == "--probe":
-            print(json.dumps(probe(db, int(argv[2]), int(argv[3]), int(opt("--k", 50)), opt("--resource", None)),
+            print(json.dumps(probe(db, int(argv[2]), int(argv[3]), int(opt("--k", 50)), opt("--resource", None),
+                             opt("--lang", None)),
                              ensure_ascii=False))
             return 0
         if argv[1] == "--neighbours":
-            print(json.dumps(neighbours(db, int(argv[2]), opt("--resource", None)), ensure_ascii=False))
+            print(json.dumps(neighbours(db, int(argv[2]), opt("--resource", None), opt("--lang", None)),
+                             ensure_ascii=False))
+            return 0
+        if argv[1] == "--languages":
+            print(json.dumps(languages(db), ensure_ascii=False))
             return 0
         if argv[1] == "--letters":
-            print(json.dumps(letters(db, opt("--resource", None), argv[0]), ensure_ascii=False))
+            print(json.dumps(letters(db, opt("--resource", None), argv[0], opt("--lang", None)), ensure_ascii=False))
             return 0
         if argv[1] == "--parse":
             print(json.dumps(parse(db, argv[2]), ensure_ascii=False))

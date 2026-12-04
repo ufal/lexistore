@@ -2,7 +2,7 @@
 """CLDF Wordlist -> lexjsonl 0.1 (prototype reader). Generic: any CLDF Wordlist (Lexibank, …).
 
 Usage:
-  cldf2lex.py METADATA.json OUTDIR --resource ID [--split language|doculect|none] [--same-concept COLUMN] [--drop COL,COL] [--native COL,COL] [--headword COLUMN]
+  cldf2lex.py METADATA.json OUTDIR --resource ID [--split language|doculect|none] [--same-concept COLUMN] [--drop COL,COL] [--native COL,COL] [--headword COLUMN] [--no-collection]
               [--resource-props NAME=COLUMN,…]
               [--title T] [--short-name S]
               [--licence L] [--citation C] [--url U]
@@ -28,6 +28,9 @@ Mapping (MAPPINGS.md, CLDF Wordlist):
   and not searchable values: a lexicon of half a million forms stays small and quick.
 - --headword COLUMN: a row whose column is filled is filed under that word (its entry), its own spelling kept
   as x_variant (a spelling variant), or, when it is the row's ASJP pronunciation, only there.
+- A CognateTable, when there is one, puts each form's cognate set id on its sense as `x_cognateset`
+  (a doubtful judgement is left out). The set is the one the dataset records. When the cognate set
+  gives a root form, the sense also gets `x_cognate`: that form, and the root's language in parentheses.
 - LanguageTable row (the doculect) -> sense props x_doculect, x_doculect_name; the entry gets `lang`
   (ISO 639-3, the BCP 47 tag) and x_glottocode.
 - --split language (default): one resource per Glottocode (else per doculect), so the headword list is in
@@ -171,6 +174,34 @@ def main(argv):
             if k:
                 same[r[P['id']]] = first.setdefault(k, r[P['id']])
 
+    # cognate sets the dataset itself records (CognateTable), by form id. A doubtful judgement is left out.
+    cog = collections.defaultdict(list)
+    ct = table(meta, 'CognateTable')
+    if ct:
+        cc = cols(ct)
+        C = {k: by_term(cc, k) for k in ('formReference', 'cognatesetReference')}
+        doubt_col = next((n for n, tt in cc.items() if n.lower() == 'doubt' or tt.lower() == 'doubt'), None)
+        if C['formReference'] and C['cognatesetReference']:
+            for r in read(meta_path, ct):
+                if doubt_col and (r.get(doubt_col) or '').strip().lower() == 'true':
+                    continue
+                fid = (r.get(C['formReference']) or '').strip()
+                sid = (r.get(C['cognatesetReference']) or '').strip()
+                if fid and sid and sid not in cog[fid]:
+                    cog[fid].append(sid)
+    # the cognate itself, where the set records a root: "*u̯ed- (Proto-Indo-European)"
+    roots = {}
+    cst = table(meta, 'CognatesetTable')
+    if cst:
+        for r in read(meta_path, cst):
+            sid = (r.get('ID') or r.get('id') or '').strip()
+            form = (r.get('Root_Form') or r.get('Root_Form_calc') or '').strip()
+            lang = (r.get('Root_Language') or r.get('Root_Language_calc') or '').strip()
+            if len(lang) > 2 and lang[0] == '[' and lang[-1] == ']':
+                lang = lang[1:-1].strip()
+            if sid and form:
+                roots[sid] = f'{form} ({lang})' if lang else form
+
     # forms -> entries per part
     F = {k: by_term(fc, k) for k in ('id', 'languageReference', 'parameterReference', 'value', 'form',
                                      'comment', 'source', 'segments')}
@@ -220,6 +251,11 @@ def main(argv):
             else:
                 put('x_variant', form)    # another spelling of the headword
         put('pron', (r.get(ipa_col) if ipa_col else '') or (r.get(F['segments']) if F['segments'] else ''))
+        if F['id']:
+            for sid in cog.get((r.get(F['id']) or '').strip(), ()):
+                put('x_cognateset', sid)
+                if roots.get(sid):
+                    put('x_cognate', roots[sid])
         for k, v in r.items():
             if not fc.get(k) and k != ipa_col and k not in drop and k not in prov:
                 put(f'x_{k.lower()}', v)
@@ -256,12 +292,20 @@ def main(argv):
     collection = {k: v for k, v in collection.items() if v}
     sense_props = sorted({p for es in parts.values() for e in es.values() for u in e['units'] for p in u['props']})
 
+    flat = '--no-collection' in argv   # each language is its own dictionary, not a part of one collection
     def header(res_id, part, langs_, short, declares, props=None):
+        resource = {'id': res_id, 'short_name': short, 'title': short, 'langs': langs_,
+                    **({'props': props} if props else {}),
+                    **({'licence': collection['licence']} if collection.get('licence') else {}),
+                    'source': os.path.abspath(meta_path)}
+        if flat:
+            for k in ('citation', 'url', 'description'):
+                if collection.get(k):
+                    resource[k] = collection[k]
+        else:
+            resource.update(parent=rid, part=part, collection=collection)
         return {'type': 'header', 'format': 'lexjsonl', 'version': '0.1',
-                'resource': {'id': res_id, 'parent': rid, 'part': part, 'short_name': short, 'title': short,
-                             'langs': langs_, **({'props': props} if props else {}), 'collection': collection,
-                             **({'licence': collection['licence']} if collection.get('licence') else {}),
-                             'source': os.path.abspath(meta_path)},
+                'resource': resource,
                 'conversion': {'reader': 'cldf2lex.py', 'mapping': 'cldf-wordlist', 'mapping_version': '0.1',
                                'split': split},
                 'ids': {'entry': 'the form', 'sense': '<entry>/<concept> (the CLDF form IDs in the native record)', 'concept': 'the CLDF ParameterTable ID'},

@@ -283,6 +283,24 @@ VALLEX 4.5, so that its links resolve.
 **Open:** `alter/@locatumtype` and `@primary` are not mapped. The licence is
 not checked.
 
+### 5.2 NomVallex 2.5 (same reader)
+
+NomVallex 2.5 (Kolářová et al., CC BY-NC-SA 4.0, http://hdl.handle.net/11234/1-5826;
+`repositories/NomVallex-2.5.xml`): 730 lexemes (nouns and adjectives), 1,337 units. Same DTD as DeriVallex
+plus three things, all ties to one unit, so they use forms in senses (spec §4):
+
+| NomVallex | lexjsonl |
+|---|---|
+| `derivedFrom` | `derived-from` link: `blu-v-…` → VALLEX verbs; `v-w…` (old PDT-Vallex frame ids) → PDT-Vallex 4.5 through `--id-map vallex.changes` (24 of 26); other ids → NomVallex itself. 1,140 of 1,187 resolve (34 combined targets, `blu-n-nárok-1`-type ids not in the file) |
+| `neg-type` | sense `negation` (direct negation, lexicalized negation, negativum tantum, inapplicable) |
+| `neg-lemmas` | forms of the sense with `Polarity=Neg` (id `<neg_id>/f:<lemma>`), `commonness` from `neg-commonness` |
+| `neg-example`, `neg-reflex`, `neg-recipr` | examples with `Polarity=Neg` (reflexive / reciprocal with `construction`, `roles`) |
+| `neg-lvc` | `neg-lvc` links |
+| `shortform` ("bohat; example; …") | a form of the sense with `Variant=Short`, its examples with `Variant=Short` |
+
+`vallex.db` (2026-12-04) holds, in this order: VALLEX verbs, VALLEX LVC nouns, DeriVallex, NomVallex,
+PDT-Vallex 4.5, EngVallex 2.0, CzEngVallex. The first three keep their entry numbers.
+
 ## 6. CLDF Wordlist (`proto/cldf2lex.py`)
 
 Generic: tables and columns are found by their CLDF terms (`dc:conformsTo`, `propertyUrl`), so any CLDF
@@ -321,4 +339,156 @@ Wordlist reads (Lexibank and others), not only ours. First run on the rebuilt Sw
   - `none`: one resource.
 
   All parts share `resource.parent`, with the dataset as the `collection`.
-- **Not done:** CLDF Dictionary module (EntryTable/SenseTable), cognate tables, borrowings.
+- **CognateTable → `x_cognateset`** on the sense, the set id the dataset records for that form (a doubtful judgement is left out). When the cognate set records a root, the sense also gets `x_cognate`: the root form, with the root's language in parentheses. First use: IE-CoR, whose cognate sets are expert judgements. Borrowings are not read.
+- **Not done:** CLDF Dictionary module (EntryTable/SenseTable), borrowing tables.
+
+## 7. SynSemClass 5.x (`proto/ssc2lex.py`)
+
+SynSemClass 5.5 (Urešová et al., CC BY-NC-ND 4.0, http://hdl.handle.net/11234/1-5915): a multilingual
+class lexicon of verbs (and a sample of Czech deverbal nouns). Read from `synsemclass_main.xml`,
+`synsemclass_hierarchy.xml` and `synsemclass_<lang>_cms.xml` (ces, eng, deu, spa); first run 2026-12-03,
+store `teitok/lexicons/Lexicons/synsemclass.db` (4 s).
+
+- **One collection, five parts** (as CLDF's concepts resource, §6): `synsemclass-5.5/classes` holds only
+  concepts; `synsemclass-5.5/{ces,eng,deu,spa}` hold the words.
+- **Concepts** (`x_kind`):
+  - `class` (vec00002): the main file's class_definition is the English definition; each language file's
+    class_definition is a definition in that language, its class `lemma` ("čekat (v41mtC)") a gloss.
+    commonroles → `roles` (short labels) and `role` links; `hi_concept` → `hypernym` link.
+  - `role` (vecroleCognizer): shortlabel → gloss, label → definition.
+  - `hierarchy` (hic_2_2_5): a node of the class hierarchy; name → gloss, definition → definition,
+    parent → `hypernym`.
+- **Words:** one entry per lemma + POS (V → VERB, N → NOUN); each class member is a sense with a `concept`
+  link to its class. Only members with status `yes` and `rather_yes` (the latter as `x_status`); members
+  marked `no`, `rather_no` or `deleted` are counted in the report, not read.
+- **Slots:** one per argument pair (id `<member>/<argument>`, repeats `~2`): `x_arg` is the argument as the
+  member's lexicon names it (ACT, A0, SA1, #sth); `functor` only where that lexicon uses FGD functors
+  (PDT-Vallex, EngVallex: `vecargpdt…`, `vecargeng…`); `role` = the role's short label, plus a `role` link.
+  An argument may map to more than one role. `form` / `spec` → `x_form` / `x_spec`.
+- **Links to other lexicons:** one link type per lexicon (`pdtvallex`, `vallex`, `engvallex`, `czengvallex`,
+  `fn`, `vn`, `pb`, `on`, `wn`, `valbu`, …), target `{resource, id}`. PDT-Vallex is `pdt-vallex-4.5` and
+  VALLEX `vallex-4.5/verbs`, so a store that holds those resolves them; the others stay unresolved, labelled
+  (lemma, or FrameNet frame: LU). `no_mapping="1"` is counted, not linked.
+- **Corpus examples** (PDT-C / PCEDT node ids) → `x_examples` on the sense, `corpref:nodeid`.
+- **First use:** the PDT-C 2.0 valency view (`teitok/pdtc20`, `Scripts/ssc2tsv.py`) takes a frame's class,
+  definitions and role names from the Czech part.
+
+## 8. VisDic wordnets (`proto/visdic2lex.py`)
+
+VisDic / DEBVisDic XML (EuroWordNet-style tags: SYNSET, ID, POS, SYNONYM/LITERAL/SENSE, ILR/TYPE, DEF,
+USAGE, SNOTE, BASE, STAMP). The encoding is taken from the XML declaration; a file without a root element
+(bare SYNSETs) is read too. First run 2026-12-04 on `nas_anotacni_slovnik.xml` (a Czech-WordNet-based sense
+inventory, ISO-8859-2, 23,094 synsets; provenance and licence not stated in the file), store
+`teitok/lexicons-test/Lexicons/nas.db` (2 s).
+
+- **One resource, concepts and entries.** Each SYNSET is a concept (source id); each LITERAL is a sense of
+  the entry `lemma#UPOS` (POS from its synset), id `<entry>/<SENSE>`, `x_sense`, `concept` link.
+- **POS:** n NOUN, v VERB, a ADJ, b ADV (`x_pos` keeps the letter). Other values (e = the annotation's
+  pseudo-synsets EXCEPTION-n and `none`; one i) get no `pos`; pseudo-synsets make no entries.
+- **Texts:** DEF → definition, USAGE → text (example body), SNOTE/NOTE → note. BASE → `x_base`,
+  STAMP → `x_stamp`, the literals → `x_literals` on the concept.
+- **Relations** on the concept: ILR by TYPE with GWA names (near_antonym → antonym; hypernym, hyponym,
+  holo_member, holo_part, mero_part as they are; anything else kept and reported, e.g. one `partonym`).
+  INVOLVED_*, SUBEVENT, EQ_* → links named by the lower-cased tag. Targets missing from the file stay
+  `unresolved` links.
+- **Not repaired, reported:** the same literal+sense number in two synsets (gets `~2`), ID suffix ≠ POS,
+  unresolved targets (`work/visdic/report.tsv`).
+
+## 9. CzeDLex (`proto/czedlex2lex.py`)
+
+CzeDLex (CC BY-NC-SA 4.0): the Lexicon of Czech Discourse Connectives, one PML file (`PML/czedlex<v>.pml`,
+schema `czedlex_schema.xml`). Read: 0.7 (http://hdl.handle.net/11234/1-3421; 218 lemmas) and, since
+2026-12-04, **1.0** (Mírovský et al., http://hdl.handle.net/11234/1-4595; 200 lemmas, all manually checked,
+838 usages, 1800 examples). Source copies in `/Volumes/Corpus/Corpora/repositories/`. Store
+`teitok/lexicons/Lexicons/czedlex.db` (key `czedlex`) holds CzeDLex 1.0 and GeCzLex 1.0 (§10), so that
+GeCzLex's links to CzeDLex resolve. 1.0 adds a `source` attribute on parts (→ `x_source`) and `is_negated` on
+examples and realizations (→ `negated`); header data per release in the reader's `VERSIONS`.
+
+| CzeDLex | lexjsonl |
+|---|---|
+| `lemma` | entry; source id (`l-a`); `text` → `lemma`, followed by the variants; `english` → gloss (en); `note` → note |
+| `type` / `struct` / `struct/@type` | `connective_type` (primary / secondary), `struct` (single / complex), `struct_type` |
+| `@pdt_count` (everywhere) / `@pdt_intra` | `frequency` / `pdt_intra` |
+| `is_checked` | entry status `reviewed`; unchecked lemmas `automatic` (they are the lexicon's automatic extractions) |
+| `variant` | form unit `<entry>/f:<form>`: `form`, `frequency`, `pdt_intra`, `register`, `integration`; `@english` → gloss, `@note` → note |
+| `usage` | sense; source id (`c-a-conj`, `n-a-J`); `connective` true (conn-usages) / false (non-conn-usages) |
+| `sense` | `relation` (the discourse relation: concession, reason-result, …); not `sense`, which is a part name in LQL |
+| `gloss` / `english` | gloss (cs) / gloss (en) |
+| `pos` + `@subpos` | `pos` in UD (conjunction coordinating → CCONJ, subordinating → SCONJ, noun NOUN, adverb ADV, preposition ADP, particle PART, …); source values `x_pos`, `x_subpos`. A conjunction without subpos and `unknown` get no `pos` |
+| `arg_semantics`, `ordering`, `integration`, `register`, `syntax`, `schema` | props of the same name; register formal / informal also → `usage` |
+| `is_rare`, `complex_forms_exclusive` | `rare`, `complex_forms_exclusive` (true) |
+| `pdt/discourse_type`, `pdt/pos_list` | `discourse_type` (PDT tag: conc, reason, …), `x_pdt_pos` |
+| `source` | `x_source` (PCEDT) |
+| `example` | example unit: text (cs) with the source's `>>…<<` marks around the connective, as they are; `english` → translation unit; `@type` → `example_type` (intra / inter); `mark` → `x_mark` |
+| `complex_form`, `realization`, `modification` | form units of the sense (`<sense>/f:<text>`): `form`, `form_kind` (complex form / realization / modification), `english` → gloss (en), complex_form `@type` → `struct_type`, modification `@type` → `modification_type`, `frequency`, `pdt_intra`, `exclusive`, note |
+| `comment`, `move-to`, `src` | not mapped: annotators' working notes (Czech, e.g. "delete or move to …") and initials; they stay in `native` |
+
+Forms in a sense: CzeDLex ties its complex forms ("a také"), realizations ("argumentují, že") and
+modifications ("právě proto") to one usage of a connective. They were the reason lexjsonl allows `form`
+in `sense` (spec §4, 2026-12-04): `sense[ relation == conjunction AND form[ struct_type == correlative ] ]`.
+
+**Open:**
+- The `>>…<<` marks could become a span on the example (the connective's offsets) instead of text.
+
+## 10. GeCzLex 1.0 (`proto/geczlex2lex.py`)
+
+Czech–German Lexicon of Anaphoric Connectives 1.0 (K. Rysová et al., CC BY-NC-SA 4.0,
+http://hdl.handle.net/11234/1-3075; `repositories/geczlex1.0.zip`). Published **only as HTML pages**
+(generated, regular): 42 Czech and 56 German connectives, each with its PDTB 3 senses and the translation
+equivalents found in InterCorp. Built into `czedlex.db` after CzeDLex 1.0 (2026-12-04).
+
+| GeCzLex | lexjsonl |
+|---|---|
+| page `connectives/c-*.html` | entry, id = page name; `lang` cs / de from `list_cz.html` / `list_ge.html` |
+| `span.lemma` | `lemma` |
+| `span.lexlink` CL | `czedlex` link to the CzeDLex entry (`index-<x>.html` → `l-<x>`); 40 of 42 resolve in CzeDLex 1.0 (`k tomu`, `vzhledem k tomu` were 0.6 entries) |
+| `div.conn_usage_div` | sense: `span.conn_usage` → `relation` (PDTB 3 sense), `span.usage_note` → note |
+| `span.complex_form` | translation unit: `lemma`, `lang` (the other language), `x_pos` as printed, `pos` (UD) where all tags map (DiMLex konj CCONJ, subj SCONJ, konnadv/padv ADV, praep/postp ADP; CzeDLex words); its own page → `translation` link |
+
+**Not mapped:** the DiMLex links (DL, `span.exlink`) are word searches on connective-lex.info; lexjsonl stores
+no URI targets yet, so they stay in `native`. POS tags without a UD value (prepositional phrase, other,
+einzel, v2emb) only in `x_pos`.
+
+## 11. PDT-Vallex format: PDT-Vallex 4.5, EngVallex 2.0 (`proto/pdtvallex2lex.py`)
+
+TrEd's `valency_lexicon` format: word → valency_frames → frame → frame_elements → element → form. Czech forms
+are `<node>` trees (case, lemma, pos), English forms strings (`sub`, `obj1`, `to+inf`). Run 2026-12-04 on
+PDT-Vallex 4.5 (`PDT-C-2.0/dictionaries/pdtvallex-4.5.xml` = LINDAT 11234/1-5814; 12,998 words, 20,320
+frames) and EngVallex 2.0 (11234/1-3526; 4,508 words, 7,391 frames). Both CC BY-NC-SA 4.0; both in `vallex.db`.
+
+| source | lexjsonl |
+|---|---|
+| `word` | entry; source id; Czech "živit se" → `lemma` živit + `refl` se (headword lemma + refl, as VALLEX); English "act_out" → "act out" (`x_lemma`); POS V/N/A/D → UD (`x_pos`); note → note; words marked deleted left out |
+| `frame` | sense; source id; `n` = place in the word; status → `x_status` (deleted / obsolete frames left out: 550 in EngVallex); `used` → `frequency`, `pdt_used`, `pcedt_used`, `faust_used`, `pdtsc_used` as named; PDT-Vallex `note` (a synonym: "odstoupit") → gloss; EngVallex `roleset_name` → gloss, `note` → note, PB roleset → `propbank` |
+| `example(s)` | example units, text as it is |
+| `element` | slot: `functor`, `oblig` (obl / opt), `forms`, `Case` / `prep` / `conj` for searching; EngVallex PB role → `x_pb_arg`, vnrole → `vn_role` (`x_vn_class`) |
+| `element_alternation` | its elements as slots with `alternation` = group number |
+| `<typical/>`, `<state/>` | `typical` / `state` true on the slot |
+
+**Czech form notation** (VALLEX-like): case `4`; preposition + case `na+4`; conjunction `že`; pos u `poss`,
+f `inf`, a `adj[-case]`, c `cont`, s `speech` (direct speech), d `adv`, v `v`, i `intj`; a word form as itself
+(`nechtě`); only tag positions `tag:AC-NS`; unrestricted `*`; phraseme trees nest: `na[poplach-4]`,
+`jako[na[drátek-6]]`. PDT lemma suffixes (`na-1`) are dropped. Other node features (agreement, number,
+gender, degree) only in `native`.
+
+## 12. CzEngVallex (`proto/czengvallex2lex.py`)
+
+CzEngVallex (Urešová et al., CC BY-NC-SA 4.0, http://hdl.handle.net/11234/1-1512; `repositories/czengvallex.zip`):
+Czech–English valency frame pairs with the correspondence of their arguments. The package has the pairs
+(`frames_pairs.xml`) and the copies of PDT-Vallex and EngVallex they were made on.
+
+**Linked to the current lexicons, not to the copies:** the resource holds only the pairs; English frames are
+linked to EngVallex 2.0 (all 5,072 ids exist there; 2 are frames EngVallex 2.0 marks deleted or obsolete),
+Czech frames to PDT-Vallex 4.5 through its own `vallex.changes` (old id → new id | delete): 22,135 of 22,138
+pairs resolve (1 deleted, 2 not in the mapping; kept unresolved with the old id). Lemmas come from the
+current lexicons, else from the copies.
+
+| CzEngVallex | lexjsonl |
+|---|---|
+| `valency_word` | entry (id vw1); `lemma` = the English verb, `lang` en |
+| `en_frame` | sense: `engvallex` link; the PB roleset name → gloss |
+| `frame_pair` | subsense: `x_status` (joined, reviewed, added; deleted pairs left out), `x_cs_id`; translation unit with the Czech verb; `pdtvallex` link |
+| `slot` | slot: `functor` (English), `cs_functor` (Czech); `---` = no counterpart. The entry view shows `EFF→SUBS` |
+
+Query: `sense[ translation == opustit AND slot[ functor == EFF AND cs_functor == SUBS ] ]`,
+`pdtvallex[ lemma == opustit ]` (the pairs whose Czech frame belongs to *opustit*).

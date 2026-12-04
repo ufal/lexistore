@@ -38,10 +38,14 @@ CASES = {
     "translation[ pos is NOUN ]": set(),                              # a translation does not inherit pos
     "translation[ lemma = světlo ]": {"light#NOUN"},
     "pos is VERB AND frame[ slot[ functor == ADDR AND forms == 4 ] ]": {"vx-ucit"},
+    'sense[ form[ form == "a také" ] ]': {"l-a"},                       # a form inside a sense (CzeDLex)
+    "sense[ relation == conjunction AND form[ struct_type == correlative ] ]": {"l-a"},
+    'sense[ connective == false AND form[ form == "a také" ] ]': set(),   # the form is in the other sense
+    'form[ form == "a také" AND gloss = also ]': {"l-a"},
     "frame[ slot[ functor == ADDR ] AND slot[ functor == LOC ] ]": set(),     # different frames
     "frame[ slot[ functor == ACT ] AND slot[ functor == LOC ] ]": {"vx-ucit"},
     "pos is VERB AND NOT frame[ slot[ functor == LOC ] ]": set(),
-    "NOT sense[ usage = figurative ]": {"učitel#NOUN", "vx-ucit", "light bulb#NOUN"},
+    "NOT sense[ usage = figurative ]": {"učitel#NOUN", "vx-ucit", "light bulb#NOUN", "l-a"},
     "definition = vyučovat": {"vx-ucit"},
     "lemma == naučit": {"vx-ucit"},
     "form[ Aspect is Perf ]": {"vx-ucit"},

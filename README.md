@@ -1,4 +1,4 @@
-# lexfcs: a generic backend for lexical resources
+# lexistore: a generic backend for lexical resources
 
 **Idea.** Do for lexica what pando + FQS do for corpora:
 
@@ -10,14 +10,25 @@ LexFCS (Text+/CLARIN, v1.0, 2026-09-16, `lexfcs-specification.pdf`) is one
 front end. Direction (2026-11-26): the backend gets its own query language
 (QUERY-SPEC.md §10), and LexFCS becomes one client of it. That client
 translates LexCQL into the native language and produces the LexFCS XML
-itself. The concept name "lexfcs" is therefore provisional; the TEITOK pages
-are already called `lex…`. The coverage target is the standard lexicon formats, LINDAT's
-first. UniSegments 1.5 (`UniSegments-1.5-public.tar.gz`, ÚFAL) is the first
-resource. All names are placeholders.
+itself.
+
+**Name (2026-12-04): lexistore.** The concept was called "lexfcs" after LexFCS, its first motivation;
+LexFCS is the CLARIN protocol and only one of its front ends, so the tool got a name of its own.
+Names that stay: `lexfcs.py` and FQS's `/lexfcs` endpoint (they are the LexFCS side),
+and the TEITOK pages `lexsearch` / `lexentry` / `lexbrowse` / `lexadmin`. The first draft search page is
+`lexcql-search.php` (was lexfcs-search: it searches in LexCQL). The git repo on teitok-dev is
+still `lexfcs.git`.
+
+**What it is (the user, 2026-12-04):** a tool of its own, not a TEITOK thing. TEITOK is used for its
+framework (settings, users, layout, integration with corpora) and because it makes integrating the lexica
+easy; lexistore itself is converter → store → query language → front ends (TEITOK pages, LexFCS via FQS).
+
+The coverage target is the standard lexicon formats, LINDAT's first. UniSegments 1.5
+(`UniSegments-1.5-public.tar.gz`, ÚFAL) was the first resource.
 
 | (a) works? | (b) home | (c) stable? |
 |---|---|---|
-| prototype runs on all of UniSeg (62 datasets, 1.6 M entries), VALLEX 4.5 + DeriVallex 1.0, and one XDXF dictionary (2026-11-26) | proposed: readers in flexiconv → lexjsonl → own SQLite store; FQS serves it (native API + LexFCS) | no: file format and query language are drafts |
+| prototype runs on all of UniSeg (62 datasets, 1.6 M entries), the valency family (VALLEX 4.5, DeriVallex, NomVallex, PDT-Vallex, EngVallex, CzEngVallex), SynSemClass, CzeDLex + GeCzLex, CLDF (Swadesh), XDXF and VisDic (2026-12-04) | proposed: readers in flexiconv → lexjsonl → own SQLite store; FQS serves it (native API + LexFCS) | no: file format and query language are drafts |
 
 ## Documents
 
@@ -27,7 +38,7 @@ resource. All names are placeholders.
 | [QUERY-SPEC.md](QUERY-SPEC.md) | LQL, the lexicon query language: LexCQL plus brackets (draft 0.1) |
 | [MAPPINGS.md](MAPPINGS.md) | per source format: how a reader maps it; shared tag tables; data notes for the maintainers |
 | [proto/README.md](proto/README.md) | the prototype: reader, store builder, query compiler, tests |
-| `examples/` | three hand-written entries next to their sources (UniSeg `učitel`, an XDXF article, a VALLEX-shaped lexeme) |
+| `examples/` | small entries for the regression test: three hand-written next to their sources (UniSeg `učitel`, an XDXF article, a VALLEX-shaped lexeme), and CzeDLex `a` trimmed (forms inside a sense) |
 | `lindat-lexical-survey.tsv` | LINDAT's lexical resources with their files (fetched 2026-11-25) |
 
 ## Inputs
@@ -158,7 +169,7 @@ local test bed (`/teitok/flexitools/<project>/index.php?action=…`). They call
 | `lexentry.php` | one entry on a page of its own, with a way back to the results or the list, and the previous and next headword |
 | `lexentry-view.inc.php` | the dictionary-article layout, used by both entry pages |
 | `lex.inc.php` | shared: which lexicons a project has, running `lexq.py`, page frame, technical view |
-| `lexfcs-search.php` | the first draft (form, results and entry on one page), kept as it was; not installed |
+| `lexcql-search.php` | the first draft (form, results and entry on one page), kept as it was; not installed |
 | `install-lex.pl` | the installer (below) |
 
 **Where lexicons live** (2026-11-26). As everything else in TEITOK, per
@@ -248,6 +259,21 @@ entry, which is marked.
   letters there is no row.
 - Existing stores get the list with `python3 proto/headwords.py STORE.db`;
   the three local stores have it.
+- **Per language** (2026-12-04, the user: "nice to have all Czech valency
+  dictionaries under one view"). Every headword is also filed under a
+  language: the entry's own `lang`, else its resource's first language. A
+  language has its own order over all resources (`hw.lrank`), its own place
+  within one resource (`rlrank`), and its own letter row (`"@cs"` in the
+  letters file). The Browse tab gets a Language choice when a store has
+  more than one language. With a language chosen, the Resource choice shows
+  only the resources that have it. Go to uses that language's Collator.
+  vallex.db's Czech list (30,810 headwords) mixes VALLEX, DeriVallex,
+  NomVallex and PDT-Vallex in Czech order. GeCzLex can be browsed in German
+  only. From a language list, the entry page steps through that list
+  (VALLEX "dát" → PDT-Vallex "dát"). `lexq.py --languages` gives the counts.
+  Every selection (store, resource, language, resource + language) has
+  places without gaps, which paging and Go to rely on.
+  Massively multilingual stores (UniSeg) get the same: one list per language.
 
 **Also from pw_dict** (2026-11-26):
 - **Inflection tables:** features that say how a word is used or written

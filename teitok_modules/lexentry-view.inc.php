@@ -1,6 +1,6 @@
 <?php
 // lexentry view (DRAFT): one lexjsonl entry, as returned by `lexq.py STORE --entry UID`, laid out as a
-// dictionary article. Included by lexentry.php and lexfcs-search.php; defines functions only.
+// dictionary article. Included by lexentry.php and lexcql-search.php; defines functions only.
 // Needs lx_h() and lx_url() from the including page. A page can set $GLOBALS['lxv_entry_url'] to a
 // callable (store key, uid) → URL to send entry links elsewhere.
 //   headword line (lemma, POS, pronunciation, language, grammar) · morph bar · numbered senses with
@@ -60,6 +60,7 @@ function lxv_css () {
 .lxv-w.cur{background:#3b4652;color:#fff;border-color:#3b4652;font-weight:600}
 .lxv-w.out{border-style:dashed;color:#777}
 .lxv-arrow{color:#aab;font-size:18px}
+.lxv-sfd{margin:3px 0}.lxv-sfd summary{cursor:pointer;color:#456}.lxv-sforms{margin:2px 0;padding-left:18px}.lxv-sforms li{margin:1px 0}.lxv-sforms .tr{color:#666}
 .lxv-rel{margin:3px 0}.lxv-rel i{color:#678;margin-right:6px}
 .lxv-note{color:#777;font-size:12px}
 .lxv details{margin-top:14px}.lxv summary{cursor:pointer;color:#567;font-size:13px}
@@ -316,7 +317,9 @@ function lxv_frame ( $slots ) {
 			$t = lx_h($f) . (in_array($f, $unsure, true) ? "?" : "");
 			$fs[] = in_array($f, $added, true) ? "<span class='add' title='{%added}'>$t</span>" : $t;
 		};
-		$o .= "<span class='lxv-slot " . lx_h($ob) . "' title='" . lx_h($ob) . "'><b>" . lx_h(lxv_val($p['functor'] ?? ($p['role'] ?? '?'))) . "</b>"
+		// the slot's counterpart in another lexicon (CzEngVallex cs_functor): EFF→SUBS
+		$cp = ''; foreach ( $p as $k => $v ) if ( substr($k, -8) == '_functor' && lxv_val($v) !== lxv_val($p['functor'] ?? '') ) $cp .= "→" . lx_h(lxv_val($v));
+		$o .= "<span class='lxv-slot " . lx_h($ob) . "' title='" . lx_h($ob) . "'><b>" . lx_h(lxv_val($p['functor'] ?? ($p['role'] ?? '?'))) . "$cp</b>"
 			. ($fs ? "(" . implode(', ', $fs) . ")" : "") . "</span>";
 	};
 	if ( $marks ) $o .= " <span class='lxv-note'><span class='add' style='color:#1a7f37;font-weight:600'>{%green}</span>: {%added to the base frame} · ?: {%uncertain}</span>";
@@ -353,6 +356,28 @@ function lxv_etym ( $et ) {
 	if ( isset($p['source_lang']) ) return "from " . lx_h(implode(', ', array_map('lxv_langname', (array)$p['source_lang'])));
 	return lx_h(implode(', ', array_map('lxv_val', $p)));
 }
+// forms that belong to one sense (complex forms, realisations): a paradigm when they have standard features,
+// otherwise one line each (form, gloss, labels, note); a long list folds away
+function lxv_sense_forms ( $forms ) {
+	// UD features (Case, Number: capitalised names); resource fields such as frequency or struct_type are labels
+	$feat = false; foreach ( $forms as $f ) foreach ( array_keys(lxv_feats($f)) as $k ) if ( ctype_upper(substr($k, 0, 1)) ) $feat = true;
+	if ( $feat ) $inner = lxv_paradigm($forms, array());
+	else {
+		$inner = "<ul class='lxv-sforms'>";
+		foreach ( $forms as $f ) {
+			$p = $f['props']; unset($p['form']);
+			list($labels, $chips) = lxv_labels($p);
+			$gl = lxv_texts($f, array('gloss', 'definition'));
+			$nt = lxv_texts($f, array('note'));
+			$inner .= "<li><b>" . lx_h(lxv_val($f['props']['form'] ?? '')) . "</b>" . ($gl !== '' ? " <span class='tr'>— $gl</span>" : "")
+				. " $labels$chips" . ($nt !== '' ? " <span class='lxv-note'>$nt</span>" : "") . "</li>";
+		};
+		$inner .= "</ul>";
+	};
+	$n = count($forms);
+	if ( $n > 8 ) return "<details class='lxv-sfd'><summary>{%Forms} <span class='lxv-note'>($n)</span></summary>$inner</details>";
+	return "<div class='lxv-sfd'><i>{%Forms}</i>$inner</div>";
+}
 function lxv_sense ( $s, $num, $skey ) {
 	list($labels, $chips) = lxv_labels($s['props']);
 	$body = $labels;
@@ -368,6 +393,8 @@ function lxv_sense ( $s, $num, $skey ) {
 	if ( $slots ) $body .= lxv_frame($slots);
 	$comps = array_values(array_filter($s['units'], function ( $u ) { return $u['kind'] == 'component'; }));
 	if ( $comps ) $body .= lxv_morphbar($comps);
+	$sforms = array_values(array_filter($s['units'], function ( $u ) { return $u['kind'] == 'form'; }));
+	if ( $sforms ) $body .= lxv_sense_forms($sforms);
 	foreach ( $s['units'] as $u ) if ( $u['kind'] == 'example' ) $body .= lxv_example($u);
 	$bytype = array(); foreach ( $s['links'] as $l ) $bytype[$l['type']][] = lxv_target($l, $skey);
 	foreach ( $bytype as $t => $ws ) $body .= "<div class='lxv-rel'><i>" . lx_h($t) . "</i>" . implode(' ', $ws) . "</div>";

@@ -99,8 +99,8 @@ usort($rows, function ( $a, $b ) use ( $authors ) {
 // names a project may put in <lexicons columns="…">; the cell is that field of the dictionary, except the ones drawn below
 $labels = array('author' => '{%Author}', 'title' => '{%Title}', 'year' => '{%Year}', 'published' => '{%Published}',
 	'place' => '{%Place}', 'publisher' => '{%Publisher}', 'edition' => '{%Edition}', 'version' => '{%Version}',
-	'region' => '{%Region}', 'langs' => '{%Language}', 'project' => '{%Project}', 'licence' => '{%Licence}', 'entries' => '{%Entries}');
-$plain = array('year', 'published', 'place', 'publisher', 'edition', 'version', 'project', 'licence');
+	'region' => '{%Region}', 'langs' => '{%Language}', 'family' => '{%Family}', 'project' => '{%Project}', 'licence' => '{%Licence}', 'entries' => '{%Entries}');
+$plain = array('year', 'published', 'place', 'publisher', 'edition', 'version', 'project', 'licence', 'family');
 $anyregion = false; foreach ( $rows as $r ) if ( !empty($r['info']['region']) ) $anyregion = true;
 $asked = trim((string)getset('lexicons/columns', ''));
 if ( $asked !== '' ) {
@@ -145,7 +145,11 @@ foreach ( $rows as $r ) {
 		elseif ( $c == 'region' ) $maintext .= "<td>" . $region($i) . "</td>";
 		elseif ( $c == 'langs' ) $maintext .= "<td>" . $langs($i) . "</td>";
 		elseif ( $c == 'entries' ) $maintext .= "<td class='num'><a href='" . lx_h($browse($k, $r['parts'] ? '' : $r['id'])) . "' title='{%browse}'>" . number_format($i['entries']) . "</a></td>";
-		elseif ( in_array($c, $plain, true) ) $maintext .= "<td>" . lx_h(is_array($i[$c] ?? null) ? implode('; ', $i[$c]) : (string)($i[$c] ?? '')) . "</td>";
+		elseif ( in_array($c, $plain, true) ) {
+			$v = $i[$c] ?? '';
+			if ( ($v === '' || $v === array()) && isset($i['props'][$c]) ) $v = $i['props'][$c];
+			$maintext .= "<td>" . lx_h(is_array($v) ? implode('; ', $v) : (string)$v) . "</td>";
+		}
 	};
 	$maintext .= "</tr>";
 };

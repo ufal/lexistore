@@ -151,8 +151,8 @@ Every unit has the same shape:
 
 | kind | what | may contain |
 |---|---|---|
-| `sense` | a meaning or lexical unit; a valency frame is a sense | `sense` (subsense), `example`, `translation`, `slot` |
-| `form` | an inflected or variant form, with its features and pronunciation | `component` |
+| `sense` | a meaning or lexical unit; a valency frame is a sense | `sense` (subsense), `form`, `example`, `translation`, `slot` |
+| `form` | an inflected or variant form, with its features and pronunciation; under a sense, a form that belongs to that sense only (a multiword or complex form, a realisation) | `component` |
 | `component` | an **ordered** part of the headword or of a form: a morph, or a word of an MWE. `span` holds character offsets into the parent's string (may be discontinuous) | (none) |
 | `example` | a usage example or citation; its text is in `texts` with type `text` | `translation` |
 | `translation` | either an equivalent word (`props.lemma`, `props.lang`) or the translation of an example (`texts` with type `text`) | (none) |
@@ -161,6 +161,13 @@ Every unit has the same shape:
 
 Entries may contain `sense`, `form`, `component`, `example`, `translation`
 and `etymology`. Containment is checked by the schema.
+
+**Forms in a sense** (since 2026-12-04): a form that the source ties to one
+sense stays in that sense, instead of being moved up to the entry. Sources
+do this in practice: CzeDLex lists the complex forms of a connective per
+usage ("a také" under *a* = conjunction). `sense[ form[ … ] ]` finds them;
+`form[ … ]` alone finds forms anywhere in the entry. A form's gloss or
+translation is a `gloss` text on the form (a form holds only components).
 
 **Optional on any unit:**
 

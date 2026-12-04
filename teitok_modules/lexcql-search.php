@@ -1,26 +1,26 @@
 <?php
-// lexfcs-search (DRAFT): a search page for lexicon stores built with the lexfcs prototype
-// (~/flexitools/concepts/lexfcs: lexjsonl → SQLite store; queries in LexCQL with nested parts, QUERY-SPEC.md).
-//   index.php?action=lexfcs-search[&store=KEY][&q=QUERY][&start=N]   search form and results
-//   index.php?action=lexfcs-search&act=entry&store=KEY&uid=N          one entry, rebuilt from the store
-//   index.php?action=lexfcs-search&act=stores[&store=KEY]             what a store holds (resources, fields)
+// lexcql-search (DRAFT): a LexCQL search page for lexicon stores built with the lexistore prototype
+// (~/flexitools/concepts/lexistore: lexjsonl → SQLite store; queries in LexCQL with nested parts, QUERY-SPEC.md).
+//   index.php?action=lexcql-search[&store=KEY][&q=QUERY][&start=N]   search form and results
+//   index.php?action=lexcql-search&act=entry&store=KEY&uid=N          one entry, rebuilt from the store
+//   index.php?action=lexcql-search&act=stores[&store=KEY]             what a store holds (resources, fields)
 // The queries run in the prototype's Python (proto/lexq.py), called without a shell.
 // Settings (optional; without them the local concept folder is used):
-//   <lexfcs python="/opt/homebrew/bin/python3" lexq="/path/proto/lexq.py" login="">
+//   <lexcql python="/opt/homebrew/bin/python3" lexq="/path/proto/lexq.py" login="">
 //     <store key="uniseg" path="/path/work/uniseg.db" title="UniSegments 1.5"/>
-//   </lexfcs>
+//   </lexcql>
 
-if ( getset('lexfcs/login') ) check_login(getset('lexfcs/login'));
+if ( getset('lexcql/login') ) check_login(getset('lexcql/login'));
 
-$lx_home = '/Users/mjanssen/flexitools/concepts/lexfcs';     # draft default: the concept folder
+$lx_home = '/Users/mjanssen/flexitools/concepts/lexistore';     # draft default: the concept folder
 function lx_h ( $s ) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
-function lx_python () { return getset('lexfcs/python') ?: '/opt/homebrew/bin/python3'; }
-function lx_lexq () { global $lx_home; return getset('lexfcs/lexq') ?: "$lx_home/proto/lexq.py"; }
+function lx_python () { return getset('lexcql/python') ?: '/opt/homebrew/bin/python3'; }
+function lx_lexq () { global $lx_home; return getset('lexcql/lexq') ?: "$lx_home/proto/lexq.py"; }
 function lx_stores () {
 	global $settings, $lx_home;
 	$out = array();
-	if ( isset($settings['lexfcs']['store']) && is_array($settings['lexfcs']['store']) ) {
-		foreach ( $settings['lexfcs']['store'] as $k => $s ) {
+	if ( isset($settings['lexcql']['store']) && is_array($settings['lexcql']['store']) ) {
+		foreach ( $settings['lexcql']['store'] as $k => $s ) {
 			if ( !is_array($s) || empty($s['path']) ) continue;
 			$key = $s['key'] ?? $k;
 			$out[$key] = array('path' => $s['path'], 'title' => $s['title'] ?? $key);
@@ -69,7 +69,7 @@ function lx_morphs ( $units ) {
 }
 function lx_simple_form ( $f ) { foreach ( $f['units'] as $c ) if ( $c['kind'] != 'component' || $c['units'] ) return false; return !$f['texts'] && !$f['links']; }
 
-function lx_url ( $params ) { return 'index.php?action=lexfcs-search&' . http_build_query($params); }
+function lx_url ( $params ) { return 'index.php?action=lexcql-search&' . http_build_query($params); }
 
 $stores = lx_stores();
 $skey = $_GET['store'] ?? '';
@@ -167,7 +167,7 @@ if ( $act == 'entry' ) {
 }
 
 // what the store holds (cached per store file version)
-$cache = "tmp/lexfcs-stats-" . md5($spath . @filemtime($spath)) . ".json";
+$cache = "tmp/lexcql-stats-" . md5($spath . @filemtime($spath)) . ".json";
 $st = is_file($cache) ? json_decode(file_get_contents($cache), true) : null;
 if ( !$st ) { $st = lx_run($spath, array('--stats')); if ( !isset($st['error']) && is_dir('tmp') ) @file_put_contents($cache, json_encode($st)); };
 
@@ -204,7 +204,7 @@ $examples = $skey == 'vallex' ? array(
 	'subentry[ lemma = bulb ]', 'form[ Case is Loc AND Number is Plur ]', 'pos is NOUN ; count by resource',
 ));
 $maintext .= "<form class='lx-form' method='get' action='index.php'>
-	<input type='hidden' name='action' value='lexfcs-search'><input type='hidden' name='store' value='" . lx_h($skey) . "'>
+	<input type='hidden' name='action' value='lexcql-search'><input type='hidden' name='store' value='" . lx_h($skey) . "'>
 	<textarea name='q' rows='2' placeholder='LexCQL, e.g. lemma == učitel  or  morph[ position == suffix AND morph == ost ]'>" . lx_h($q) . "</textarea>
 	<div class='row'><button type='submit'>Search</button>
 	<span class='lx-note'><code>=</code> word match (ignores case) · <code>==</code> exact · <code>is</code> UD value · <code>/ignoreAccents</code> <code>/regexp</code> ·

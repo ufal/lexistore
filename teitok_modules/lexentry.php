@@ -18,7 +18,7 @@ $uid = (int)($_GET['uid'] ?? 0);
 $q = (string)($_GET['q'] ?? '');
 $back = $q !== '' ? array('q' => $q, 'start' => (int)($_GET['start'] ?? 0)) : array();
 $browse = (string)($_GET['browse'] ?? '');    // the browse page we came from, as its query string
-if ( $browse !== '' ) { parse_str($browse, $bp); $bp = array_intersect_key($bp, array_flip(array('res', 'at', 'per'))); $back = array('browse' => http_build_query($bp)); };
+if ( $browse !== '' ) { parse_str($browse, $bp); $bp = array_intersect_key($bp, array_flip(array('res', 'lang', 'at', 'per'))); $back = array('browse' => http_build_query($bp)); };
 // a view asked for in the URL (standard, or a view module's name): kept while stepping through entries
 $askview = preg_match('/^[a-z0-9_-]{1,40}$/', (string)($_GET['view'] ?? '')) ? (string)$_GET['view'] : '';
 if ( $askview !== '' ) $back['view'] = $askview;
@@ -44,8 +44,11 @@ if ( $e && !isset($e['error']) ) {
 	$lemma = $e['props']['lemma'] ?? '';
 	$e['resource_line'] = lx_resline($infos[$e['resource']] ?? ($e['resource_info'] ?? array()), $e['resource'], $skey, is_array($lemma) ? (string)reset($lemma) : (string)$lemma);
 };
-// the neighbouring headwords in the same resource (lexq --browse order)
-$nb = ( $e && !isset($e['error']) ) ? lx_run($stores[$skey]['path'], array('--neighbours', (string)$uid, '--resource', $e['resource'])) : null;
+// the neighbouring headwords in the list we came from when that was a language list (all Czech lexicons), else in
+// the same resource (lexq --browse order)
+$nsel = ( preg_match('/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/', (string)($bp['lang'] ?? '')) ) ? array_intersect_key($bp, array_flip(array('res', 'lang'))) : array('res' => $e['resource'] ?? '');
+$nb = ( $e && !isset($e['error']) ) ? lx_run($stores[$skey]['path'], array_merge(array('--neighbours', (string)$uid),
+	isset($nsel['res']) ? array('--resource', $nsel['res']) : array(), isset($nsel['lang']) ? array('--lang', $nsel['lang']) : array())) : null;
 $atplace = ( $nb && !isset($nb['error']) && isset($nb['place']) ) ? (int)$nb['place'] : null;
 
 $tabs = array();
@@ -53,7 +56,7 @@ if ( $q !== '' && $browse === '' ) $tabs['← Results'] = lx_url(array_merge(arr
 if ( $browse !== '' ) $tabs['← List'] = lx_url(array('store' => $skey, 'tab' => 'browse', 'uid' => $uid) + $bp);
 $tabs['Search'] = lx_url(array('store' => $skey));
 // Browse opens the list of this entry's resource a few headwords above it, with the entry marked
-$tabs['Browse'] = lx_url(array('store' => $skey, 'tab' => 'browse') + ($atplace !== null ? array('res' => $e['resource'], 'at' => max(0, $atplace - 5), 'uid' => $uid) : array()));
+$tabs['Browse'] = lx_url(array('store' => $skey, 'tab' => 'browse') + ($atplace !== null ? $nsel + array('at' => max(0, $atplace - 5), 'uid' => $uid) : array()));
 $tabs['Lexicons'] = lx_url(array('store' => $skey, 'tab' => 'lexicons'));
 if ( ($GLOBALS['user']['permissions'] ?? '') == 'admin' ) $tabs['Settings'] = lx_url(array('store' => $skey), 'lexadmin');    // administrators: how the dictionaries are shown
 

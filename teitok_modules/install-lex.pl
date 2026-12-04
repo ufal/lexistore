@@ -7,7 +7,7 @@
 # its stores in its own Lexicons/ folder (STORE.db plus STORE.db.schema.json), declared in its settings as
 #   <lexicons><item key="vallex" path="vallex.db" title="VALLEX 4.5"/></lexicons>
 # and needs a tmp/ folder the web server can write (caches). A shared project's declared lexicons are offered in
-# every project. lexfcs-search.php (the first draft) is not installed, and neither are view modules (a dictionary's own
+# every project. lexcql-search.php (the first draft) is not installed, and neither are view modules (a dictionary's own
 # entry view, ../views/lexview-NAME.inc.php): a project that wants one copies it into its own Sources/.
 #
 # TEITOK looks for an action's page in the project's Sources/, then in
@@ -161,7 +161,7 @@ opendir my $dh, $src or die "cannot read $src: $!\n";
 my @plan;    # [ source file, relative target ]
 for my $f ( sort readdir $dh ) {
 	next if $f =~ /^\./ || !-f "$src/$f";
-	if    ( $f =~ /-test\.php$/ || $f eq 'lexfcs-search.php' || $f =~ /^lexview-/ ) { next; }    # views: per project (../views/)
+	if    ( $f =~ /-test\.php$/ || $f eq 'lexcql-search.php' || $f =~ /^lexview-/ ) { next; }    # views: per project (../views/)
 	elsif ( $f =~ /\.php$/ )         { push @plan, [ $f, "Sources/$f" ]; }
 	elsif ( $f =~ /\.(js|css)$/ )    { push @plan, [ $f, "Scripts/$f" ]; }
 	elsif ( $f =~ /\.html$/ )        { push @plan, [ $f, "Pages/$f" ]; }

@@ -1,4 +1,4 @@
-# lexfcs prototype
+# lexistore prototype
 
 This is a prototype of the lexicon store, from 2026-11-25. Everything here is
 stdlib Python 3 except `../validate.py`, which needs `jsonschema`. None of it
@@ -7,30 +7,61 @@ is production code.
 | file | does |
 |---|---|
 | `useg2lex.py` | UniSegments `.useg` → lexjsonl, one file per dataset, plus `report.tsv` (data notes for the maintainers) |
-| `vallex2lex.py` | VALLEX 4.x and DeriVallex XML → lexjsonl, one file per XML file, plus a report |
+| `vallex2lex.py` | VALLEX 4.x, DeriVallex and NomVallex XML → lexjsonl, one file per XML file, plus a report |
+| `ssc2lex.py` | SynSemClass 5.x XML → lexjsonl: a classes resource (classes, roles, hierarchy as concepts) and one resource per language (members as senses, slots with roles, links to PDT-Vallex, VALLEX, FrameNet …) |
+| `geczlex2lex.py` | GeCzLex (HTML pages) → lexjsonl: Czech and German connectives, senses with translation equivalents, links to CzeDLex |
+| `pdtvallex2lex.py` | PDT-Vallex-format valency lexicons (PDT-Vallex, EngVallex) → lexjsonl: words, frames as senses, slots with VALLEX-like form notation |
+| `czengvallex2lex.py` | CzEngVallex frame pairs → lexjsonl, linked to PDT-Vallex 4.5 (ids through vallex.changes) and EngVallex 2.0 |
+| `czedlex2lex.py` | CzeDLex (PML lexicon of Czech discourse connectives) → lexjsonl: lemmas as entries, variants as forms, usages as senses with examples and complex forms |
+| `visdic2lex.py` | VisDic / DEBVisDic wordnet XML → lexjsonl: synsets as concepts, literals as senses of `lemma#UPOS` entries, ILR and other relations as links, plus a report |
 | `xdxf2lex.py` | XDXF → lexjsonl, plus a report |
 | `wiktextract2xdxf.py` | Kaikki.org Wiktextract JSONL → logical XDXF, for `xdxf2lex.py` |
 | `lexstore.py` | lexjsonl files → one SQLite store (units with subtree ranges, values, tokens, FTS5 texts, links) |
-| `lexq.py` | LQL → SQL over the store; CLI. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list), `--parse` / `--suggest` (the query builder) |
+| `lexq.py` | LQL → SQL over the store; CLI. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list; `--resource` and/or `--lang`), `--languages`, `--parse` / `--suggest` (the query builder) |
 | `lexfcs.py` | the LexFCS side for an FCS endpoint (FQS): strict LexCQL search with entries flattened into LexFCS fields, the available fields, a `settings.fcs` block |
-| `headwords.py` | the headword list (table `hw`) in each resource's language order, and the letter row; run by `lexstore.py`, or on an existing store |
+| `headwords.py` | the headword list (table `hw`) in each resource's language order and per language over all resources, and the letter rows; run by `lexstore.py`, or on an existing store |
 | `collate.php` | ICU order and letters through PHP's intl, for `headwords.py` (pw_dict's letter rules) |
-| `test_examples.py` | builds a store from `../examples/` and checks 38 queries |
+| `test_examples.py` | builds a store from `../examples/` and checks 49 queries |
 | `bench.py` | times 17 queries (each twice) on a store; the results for UniSeg are in `../work/bench.tsv` |
-| `../teitok_modules/lexsearch.php`, `lexentry.php` | draft TEITOK pages on top of `lexq.py` (`--json`, `--entry UID`, `--stats`); `lexfcs-search.php` is the first draft |
+| `../teitok_modules/lexsearch.php`, `lexentry.php` | draft TEITOK pages on top of `lexq.py` (`--json`, `--entry UID`, `--stats`); `lexcql-search.php` is the first draft |
 
 ```bash
 python3 -I proto/useg2lex.py UniSegments-1.5-public.tar.gz work/uniseg
 python3 -I proto/lexstore.py work/uniseg.db work/uniseg/*.lex.jsonl
-python3 -I proto/vallex2lex.py vallex-verbs-4.5.xml work/vallex/vallex-verbs.lex.jsonl --resource vallex-4.5/verbs --lvc-resource vallex-4.5/lvc-nouns \
-    --parent vallex-4.5 --part verbs --collection-name "VALLEX 4.5" --url http://hdl.handle.net/11234/1-4756
-python3 -I proto/vallex2lex.py vallex-lvc-nouns-4.5.xml work/vallex/vallex-lvc-nouns.lex.jsonl --resource vallex-4.5/lvc-nouns --lvc-resource vallex-4.5/verbs \
-    --parent vallex-4.5 --part "nouns in light verb constructions" --collection-name "VALLEX 4.5" --url http://hdl.handle.net/11234/1-4756
-python3 -I proto/vallex2lex.py DeriVallex-1.0.xml work/vallex/derivallex.lex.jsonl --resource derivallex-1.0 --derived-resource vallex-4.5/verbs \
-    --short-name "DeriVallex 1.0"
-# this order (verbs, nouns, DeriVallex): the entry numbers (uid) in links depend on it
-python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/vallex.db \
-    work/vallex/vallex-verbs.lex.jsonl work/vallex/vallex-lvc-nouns.lex.jsonl work/vallex/derivallex.lex.jsonl
+L=/Volumes/Corpus/Corpora/LINDAT; R=/Volumes/Corpus/Corpora/repositories; D=/Volumes/Corpus/Corpora/PDT-C-2.0/dictionaries
+LIC="CC BY-NC-SA 4.0"
+python3 -I proto/vallex2lex.py $L/7d261781-1e23-4ac2-92ab-62bc423c5bd5/vallex-verbs-4.5.xml work/vallex/vallex-verbs.lex.jsonl --resource vallex-4.5/verbs \
+    --lvc-resource vallex-4.5/lvc-nouns --parent vallex-4.5 --part verbs --collection-name "VALLEX 4.5" --url http://hdl.handle.net/11234/1-4756 --licence "$LIC"
+python3 -I proto/vallex2lex.py $L/7d261781-1e23-4ac2-92ab-62bc423c5bd5/vallex-lvc-nouns-4.5.xml work/vallex/vallex-lvc-nouns.lex.jsonl --resource vallex-4.5/lvc-nouns \
+    --lvc-resource vallex-4.5/verbs --parent vallex-4.5 --part "nouns in light verb constructions" --collection-name "VALLEX 4.5" \
+    --url http://hdl.handle.net/11234/1-4756 --licence "$LIC"
+python3 -I proto/vallex2lex.py $L/ea75df0e-2f93-4279-a953-7f67c4b641bf/DeriVallex-1.0.xml work/vallex/derivallex.lex.jsonl --resource derivallex-1.0 \
+    --derived-resource vallex-4.5/verbs --short-name "DeriVallex 1.0" --licence "$LIC" --url http://hdl.handle.net/11234/1-6109
+python3 -I proto/vallex2lex.py $R/NomVallex-2.5.xml work/nomvallex/nomvallex.lex.jsonl --resource nomvallex-2.5 --derived-resource vallex-4.5/verbs \
+    --id-map $D/vallex.changes --short-name "NomVallex 2.5" --title "NomVallex 2.5: Valency Lexicon of Czech Nouns and Adjectives" \
+    --licence "$LIC" --url http://hdl.handle.net/11234/1-5826
+python3 -I proto/pdtvallex2lex.py $D/pdtvallex-4.5.xml work/pdtvallex/pdtvallex.lex.jsonl --resource pdt-vallex-4.5 --lang cs \
+    --title "PDT-Vallex: Czech Valency lexicon linked to treebanks 4.5" --short-name "PDT-Vallex 4.5" --version 4.5 --licence "$LIC" \
+    --url http://hdl.handle.net/11234/1-5814 --published 2024-12-30 \
+    --authors "Urešová, Zdeňka; Bémová, Alevtina; Fučíková, Eva; Hajič, Jan; Kolářová, Veronika; Mikulová, Marie; Pajas, Petr; Panevová, Jarmila; Štěpánek, Jan"
+python3 -I proto/pdtvallex2lex.py work/engvallex/EngVallex-2.0/data/engvallex.xml work/engvallex/engvallex.lex.jsonl --resource engvallex-2.0 --lang en \
+    --title "EngVallex - English Valency Lexicon 2.0" --short-name "EngVallex 2.0" --version 2.0 --licence "$LIC" \
+    --url http://hdl.handle.net/11234/1-3526 --published 2021-02-25 --authors "Cinková, Silvie; Fučíková, Eva; Šindlerová, Jana; Hajič, Jan"
+python3 -I proto/czengvallex2lex.py work/czengvallex work/czengvallex/czengvallex.lex.jsonl --cs-lexicon $D/pdtvallex-4.5.xml \
+    --en-lexicon work/engvallex/EngVallex-2.0/data/engvallex.xml --id-map $D/vallex.changes
+# this order: the entry numbers (uid) of the first three stay as they were
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/vallex.db work/vallex/vallex-verbs.lex.jsonl \
+    work/vallex/vallex-lvc-nouns.lex.jsonl work/vallex/derivallex.lex.jsonl work/nomvallex/nomvallex.lex.jsonl \
+    work/pdtvallex/pdtvallex.lex.jsonl work/engvallex/engvallex.lex.jsonl work/czengvallex/czengvallex.lex.jsonl
+python3 -I proto/ssc2lex.py /Volumes/Corpus/Corpora/LINDAT/synsemclass-5.5/unpacked work/synsemclass --report work/synsemclass/report.tsv
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/synsemclass.db \
+    work/synsemclass/classes.lex.jsonl work/synsemclass/{ces,eng,deu,spa}.lex.jsonl
+python3 -I proto/czedlex2lex.py work/czedlex1.0/czedlex1.0/PML/czedlex1.0.pml work/czedlex1.0/czedlex.lex.jsonl --report work/czedlex1.0/report.tsv
+python3 -I proto/geczlex2lex.py work/geczlex/geczlex1.0/HTML work/geczlex/geczlex.lex.jsonl --report work/geczlex/report.tsv
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/czedlex.db work/czedlex1.0/czedlex.lex.jsonl work/geczlex/geczlex.lex.jsonl
+python3 -I proto/visdic2lex.py ~/flexitools/teitok/lexicons-test/tmp/nas_anotacni_slovnik.xml work/visdic/nas_anotacni_slovnik.lex.jsonl \
+    --resource nas-anotacni-slovnik --lang cs --title nas_anotacni_slovnik --report work/visdic/report.tsv
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons-test/Lexicons/nas.db work/visdic/nas_anotacni_slovnik.lex.jsonl
 python3 -I proto/xdxf2lex.py ~/flexitools/dev/dict-vic1910.xml work/xdxf/vic1910.lex.jsonl --resource tleam-chile/vic1910 --lang es
 # Wiktionary: Kaikki.org JSONL -> logical XDXF -> the same reader. The Simple English
 # extract is the demo (no translations); the English dump's <dtrn xml:lang> keeps its language.

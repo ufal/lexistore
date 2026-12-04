@@ -5,8 +5,10 @@ Usage:
   vallex2lex.py FILE.xml OUT.lex.jsonl --resource ID [--title T] [--licence L] [--source URL] [--report FILE.tsv]
                 [--lvc-resource ID] [--derived-resource ID] [--url URL] [--short-name NAME]
                 [--parent ID --part NAME --collection-name NAME]   (one part of a dictionary in several files)
+                [--id-map vallex.changes]   (NomVallex: old PDT-Vallex frame ids -> PDT-Vallex 4.5 ids)
 
-Also reads DeriVallex 1.0 (same DTD and namespace; nouns and adjectives derived from VALLEX verbs).
+Also reads DeriVallex 1.0 and NomVallex 2.x (same DTD and namespace; nouns and adjectives, derived from VALLEX
+verbs or not).
 
 Mapping (MAPPINGS.md §5):
 - lexeme -> entry (source id). m-lemmas -> `lemma` (all of them, variants included), and one `form`
@@ -26,6 +28,11 @@ Mapping (MAPPINGS.md §5):
   --derived-resource); valdiff -> `valdiff` (source notation); type -> `derivation` (N-DV-1-stem, A-DV-4, …);
   semcategory -> `semcategory`. Slot forms marked diff="add" are also listed in `added`, forms marked
   uncertain="1" in `uncertain`. systemic_ellipsis is written `ellipsis`.
+- NomVallex: derivedFrom -> `derived-from` link (verb units cross-resource, --derived-resource; PDT-Vallex
+  frames v-w… -> pdt-vallex-4.5, translated with --id-map; noun and adjective units in the same file). Negation (neg-type, neg-lemmas, neg-commonness, neg-example, neg-reflex,
+  neg-recipr, neg-lvc) -> sense `negation`, forms of the sense with Polarity=Neg and `commonness`, examples
+  with Polarity=Neg, `neg-lvc` links. shortform ("bohat; example; …") -> a form of the sense with
+  Variant=Short and its examples.
 - the lexeme's XML is kept as `native`.
 """
 import json
@@ -104,6 +111,8 @@ class Reader:
         self.resource = resource
         self.lvc_resource = lvc_resource
         self.derived_resource = derived_resource
+        self.pdtvallex_resource = "pdt-vallex-4.5"
+        self.idmap = {}
         self.report = Counter()
         self.decl = defaultdict(lambda: defaultdict(set))
         self.ids = set()
@@ -133,6 +142,28 @@ class Reader:
             u["links"] = links
             self.decl[kind]["links"].update(x["type"] for x in links)
         return u
+
+    def target_resource(self, t):
+        """NomVallex targets: VALLEX verb units (blu-v-…), PDT-Vallex frames (v-w…), else this file"""
+        if t.startswith("blu-v-"):
+            return self.derived_resource
+        if t.startswith("v-w"):
+            return self.pdtvallex_resource
+        return None
+
+    def pdt_link(self, typ, t):
+        """a NomVallex link; old PDT-Vallex frame ids (v-w…) are translated with --id-map (vallex.changes)"""
+        res = self.target_resource(t)
+        if res == self.pdtvallex_resource and self.idmap:
+            new = self.idmap.get(t)
+            if new and new != "delete":
+                lk = self.link(typ, new, res)
+                lk["label"] = t
+                self.report[f"{typ}: PDT-Vallex id mapped by --id-map"] += 1
+                return lk
+            self.report[f"{typ}: PDT-Vallex id {'deleted' if new else 'not'} in --id-map (kept unresolved)"] += 1
+            return {"type": typ, "target": None, "label": t, "unresolved": True}
+        return self.link(typ, t, res)
 
     def link(self, typ, target, resource=None):
         target = clean(target)
@@ -266,6 +297,15 @@ class Reader:
             lk = self.link("derived-from", d.text, self.derived_resource)
             if lk:
                 links.append(lk)
+        # NomVallex: derivedFrom names a verb unit (VALLEX, --derived-resource), a PDT-Vallex frame (v-w…)
+        # or a noun / adjective unit of NomVallex itself
+        for d in kids(lu, "derivedFrom"):
+            for t in re.split(r"[,|\s]+", clean(d.text)):
+                lk = self.pdt_link("derived-from", t)
+                if lk:
+                    links.append(lk)
+        units += self.negation(lu, sid, props, links, n)
+        units += self.shortforms(lu, sid, n)
         for name, prop in (("valdiff", "valdiff"), ("type", "derivation")):
             v = [clean(e.text) for e in kids(lu, name) if clean(e.text)]
             if v:
@@ -276,6 +316,65 @@ class Reader:
         if kid(lu, "lexical_forms") is not None:
             props["x_lu_lemmas"] = [clean(m.text) for m in kid(lu, "lexical_forms").iter(NS + "mlemma")]
         return self.unit("sense", sid, props, texts, units, links, n=lu.get("order"))
+
+    def negation(self, lu, sid, props, links, n):
+        """NomVallex: the negated counterpart of a unit (neanalýza). neg-type -> sense `negation`; each
+        neg-lemma -> a form of the sense with Polarity=Neg (id <neg_id>/f:<lemma>) and `commonness`;
+        neg-example, neg-reflex, neg-recipr -> examples with Polarity=Neg; neg-lvc -> `neg-lvc` links."""
+        units = []
+        nt = kid(lu, "neg-type")
+        if nt is None:
+            return units
+        if clean(nt.text):
+            props["negation"] = clean(nt.text)
+        base = lu.get("neg_id") or f"{sid}:neg"
+        com = kid(lu, "neg-commonness")
+        com = [c.strip() for c in clean(com.text).split(",") if c.strip()] if com is not None else []
+        neg_by_co = defaultdict(list)
+        for nl in kids(lu, "neg-lemmas"):
+            for co, w in parts(nl):
+                fp = {"form": w, "Polarity": "Neg"}
+                if com:
+                    fp["commonness"] = com if len(com) > 1 else com[0]
+                if co:
+                    fp["x_coindex"] = co
+                    neg_by_co[co].append(w)
+                units.append(self.unit("form", self.uid(f"{base}/f:{w}|Polarity=Neg"), fp))
+                self.report["negated forms"] += 1
+        for ne in kids(lu, "neg-example"):
+            units += self.examples(sid, ne, {"Polarity": "Neg"}, neg_by_co, n)
+        for name, construction in (("neg-reflex", "reflexive"), ("neg-recipr", "reciprocal")):
+            for r in kids(lu, name):
+                units += self.examples(sid, r, {"Polarity": "Neg", "construction": construction, "roles": r.get("type")},
+                                       neg_by_co, n)
+        for nl in kids(lu, "neg-lvc"):
+            for t in re.split(r"[,|\s]+", clean(nl.text)):
+                lk = self.pdt_link("neg-lvc", t)
+                if lk:
+                    links.append(lk)
+        return units
+
+    def shortforms(self, lu, sid, n):
+        """NomVallex: the short form of an adjective (bohat) and its examples, "bohat; example; example":
+        the form -> a form of the sense with Variant=Short, the rest -> examples with Variant=Short"""
+        units = []
+        for sf in kids(lu, "shortform"):
+            for co, t in parts(sf):
+                w, _, rest = t.partition(";")
+                w = w.strip()
+                if not w:
+                    continue
+                fp = {"form": w, "Variant": "Short"}
+                if co:
+                    fp["x_coindex"] = co
+                units.append(self.unit("form", self.uid(f"{sid}/f:{w}|Variant=Short"), fp))
+                self.report["short forms"] += 1
+                for x in (x.strip() for x in rest.split(";")):
+                    if x:
+                        n[0] += 1
+                        units.append(self.unit("example", f"{sid}/x{n[0]}", {"Variant": "Short"},
+                                               [{"type": "text", "lang": "cs", "value": x}]))
+        return units
 
     def entry(self, lx, native):
         eid = self.uid(lx.get("id"))
@@ -333,6 +432,11 @@ def main(argv):
     natives = re.findall(r"<lexeme\b.*?</lexeme>", raw, flags=re.S)   # source text of each lexeme, in order
     root = ET.fromstring(raw.encode("utf-8"))
     r = Reader(opt("--resource"), opt("--lvc-resource"), opt("--derived-resource"))
+    if opt("--id-map"):   # PDT-Vallex's vallex.changes: old frame id <TAB> new id | delete
+        for line in open(opt("--id-map"), encoding="utf-8"):
+            if not line.startswith("#") and "\t" in line:
+                a, b = line.rstrip("\n").split("\t", 1)
+                r.idmap[a] = b.strip()
     head = root.find(NS + "head")
     entries = []
     for i, lx in enumerate(root.iter(NS + "lexeme")):
@@ -361,6 +465,8 @@ def main(argv):
         res["collection"] = {k: v for k, v in (("id", opt("--parent")), ("short_name", opt("--collection-name")),
                              ("title", res.get("title")), ("version", res.get("version")), ("authors", res.get("authors")),
                              ("url", opt("--url"))) if v}
+    if opt("--licence"):
+        header["resource"]["licence"] = opt("--licence")
     if opt("--url"):
         header["resource"]["url"] = opt("--url")
     if opt("--short-name"):

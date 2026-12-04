@@ -147,7 +147,7 @@
       "allOf": [
         {"$ref": "#/$defs/common"},
         {"if": {"properties": {"kind": {"const": "sense"}}},
-         "then": {"properties": {"units": {"items": {"properties": {"kind": {"enum": ["sense", "example", "translation", "slot"]}}}}}}},
+         "then": {"properties": {"units": {"items": {"properties": {"kind": {"enum": ["sense", "form", "example", "translation", "slot"]}}}}}}},
         {"if": {"properties": {"kind": {"const": "form"}}},
          "then": {"properties": {"units": {"items": {"properties": {"kind": {"const": "component"}}}}}}},
         {"if": {"properties": {"kind": {"const": "example"}}},

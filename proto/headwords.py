@@ -4,16 +4,22 @@
 Usage: headwords.py STORE.db        (re)build the list of an existing store; lexstore.py calls build() itself
 
 Table
-  hw(rid, eid, value, rank, grank, initial, ginitial, skey)
+  hw(rid, eid, value, rank, grank, initial, ginitial, skey, lang, lrank, rlrank, linitial)
         one row per headword of an entry: its lemmas, or, for an entry without a lemma (a language
         without lemmatisation), its first form. rank = place within the resource, in the order of
         the resource's language (its first language in the header); grank = place over the whole
         store (for "all resources": the resources' language when they all share one, else ICU root); initial / ginitial = the letter it is filed
         under in either order, "#" for numbers and symbols, "*" for another script;
-        skey = the sort key when it differs from the headword (lemma first: "laver se" for "se laver")
-  hw_meta(rid, method)   how each resource was ordered: "icu:cs 78.3", or "folded" without ICU
+        skey = the sort key when it differs from the headword (lemma first: "laver se" for "se laver");
+        lang = the entry's language (its own `lang`, else its resource's first language);
+        lrank = place among all headwords of that language in the store, in that language's order (all Czech
+        valency lexicons as one list); rlrank = place within the resource and that language (a bilingual resource
+        such as GeCzLex, one language at a time); linitial = the letter in that language's order.
+        Every selection (store, resource, language, resource + language) has places 0, 1, 2 … without gaps.
+  hw_meta(rid, lang, method)   how each list was ordered: "icu:cs 78.3", or "folded" without ICU
+                               (rid set: a resource; lang set: a language; neither: the whole store)
 Sidecar
-  STORE.db.letters.json   {"": [[letter, count], …], "<resource>": […]}: the letter row, in order
+  STORE.db.letters.json   {"": [[letter, count], …], "<resource>": […], "@<lang>": […]}: the letter row, in order
 
 The order comes from ICU through PHP's intl (collate.php), the same Collator the pages use for
 "Go to"; this file stays standard-library Python. Without php/intl: case and accents folded.
@@ -133,6 +139,17 @@ def headword_rows(db):
     return rows
 
 
+def entry_langs(db, res_lang):
+    """the language of every entry: its own `lang` (the first), else its resource's first language"""
+    out = {}
+    for eid, rid in db.execute("SELECT uid, rid FROM unit WHERE kind = 'entry'"):
+        out[eid] = res_lang.get(rid, "")
+    for eid, v in db.execute("SELECT v.eid, v.value FROM val v JOIN unit e ON e.uid = v.eid AND e.uid = v.uid"
+                             " WHERE v.field = 'lang' AND e.kind = 'entry' ORDER BY v.vid DESC"):
+        out[eid] = v     # descending: the first value wins
+    return out
+
+
 def _ranks(rows, lang, idx):
     """place of each row: by the order of its sort key in the language, then by entry"""
     words = sorted({r[3] for r in rows})
@@ -170,6 +187,38 @@ def build(path, quiet=False):
         meta[rid] = method
         if not quiet:
             print(f"  {names[rid]}\t{len(idx)} headwords\t{method}", flush=True)
+    # per language, over all resources: an entry's own language, else its resource's
+    elang = entry_langs(db, langs)
+    rlang = [elang.get(r[1], langs.get(r[0], "")) for r in rows]
+    by_lang = defaultdict(list)
+    for i in range(len(rows)):
+        by_lang[rlang[i]].append(i)
+    lrank, rlrank, linitial, lmeta = [0] * len(rows), [0] * len(rows), [""] * len(rows), {}
+    todo = []
+    for lg, idx in by_lang.items():
+        rids_here = {rows[i][0] for i in idx}
+        rid0 = next(iter(rids_here))
+        if len(rids_here) == 1 and langs.get(rid0) == lg and len(idx) == len(by_rid[rid0]):
+            # one resource in its own language: its order already is this language's order
+            for i in idx:
+                lrank[i], linitial[i] = rank[i], initial[i]
+            lmeta[lg] = meta[rid0]
+        else:
+            todo.append(lg)
+    lwords = {lg: sorted({rows[i][3] for i in by_lang[lg]}) for lg in todo}
+    for lg, c in zip(todo, collate_many([(lg, lwords[lg]) for lg in todo])):
+        vr = {w: (c["rank"][j], c["initial"][j]) for j, w in enumerate(lwords[lg])}
+        for k, i in enumerate(sorted(by_lang[lg], key=lambda i: (vr[rows[i][3]][0], rows[i][1]))):
+            lrank[i], linitial[i] = k, vr[rows[i][3]][1]
+        lmeta[lg] = c["method"]
+    nth = defaultdict(int)
+    for i in sorted(range(len(rows)), key=lambda i: (rlang[i], lrank[i])):
+        key = (rows[i][0], rlang[i])
+        rlrank[i] = nth[key]
+        nth[key] += 1
+    if not quiet and len(by_lang) > 1:
+        for lg in sorted(by_lang):
+            print(f"  language {lg or '?'}\t{len(by_lang[lg])} headwords\t{lmeta[lg]}", flush=True)
     # all resources together: in their language when they share one (VALLEX: Czech), else ICU root
     shared = set(langs.values())
     gorder, gvr, gmethod = _ranks(rows, shared.pop() if len(shared) == 1 else "", range(len(rows)))
@@ -180,19 +229,25 @@ def build(path, quiet=False):
     db.executescript("""
       DROP TABLE IF EXISTS hw; DROP TABLE IF EXISTS hw_meta;
       DROP INDEX IF EXISTS val_sort;
-      CREATE TABLE hw(rid INT, eid INT, value TEXT, rank INT, grank INT, initial TEXT, ginitial TEXT, skey TEXT);
-      CREATE TABLE hw_meta(rid INT, method TEXT);
+      CREATE TABLE hw(rid INT, eid INT, value TEXT, rank INT, grank INT, initial TEXT, ginitial TEXT, skey TEXT,
+                      lang TEXT, lrank INT, rlrank INT, linitial TEXT);
+      CREATE TABLE hw_meta(rid INT, lang TEXT, method TEXT);
     """)
-    db.executemany("INSERT INTO hw VALUES (?,?,?,?,?,?,?,?)",
-                   ((r[0], r[1], r[2], rank[i], grank[i], initial[i], ginitial[i], r[3] if r[3] != r[2] else None)
-                    for i, r in enumerate(rows)))
-    db.executemany("INSERT INTO hw_meta VALUES (?,?)", [(rid, m) for rid, m in meta.items()] + [(None, gmethod)])
+    db.executemany("INSERT INTO hw VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                   ((r[0], r[1], r[2], rank[i], grank[i], initial[i], ginitial[i], r[3] if r[3] != r[2] else None,
+                     rlang[i], lrank[i], rlrank[i], linitial[i]) for i, r in enumerate(rows)))
+    db.executemany("INSERT INTO hw_meta VALUES (?,?,?)", [(rid, None, m) for rid, m in meta.items()]
+                   + [(None, lg, m) for lg, m in lmeta.items()] + [(None, None, gmethod)])
     db.executescript("""
       CREATE INDEX hw_r ON hw(rid, rank);
       CREATE INDEX hw_g ON hw(grank);
       CREATE INDEX hw_ri ON hw(rid, initial, rank);
       CREATE INDEX hw_gi ON hw(ginitial, grank);
       CREATE INDEX hw_e ON hw(eid, rid);
+      CREATE INDEX hw_l ON hw(lang, lrank);
+      CREATE INDEX hw_li ON hw(lang, linitial, lrank);
+      CREATE INDEX hw_rl ON hw(rid, lang, rlrank);
+      CREATE INDEX hw_rli ON hw(rid, lang, linitial, rlrank);
     """)
     db.commit()
     write_letters(db, path, names)
@@ -210,6 +265,8 @@ def write_letters(db, path, names):
         out.setdefault(names[rid], []).append((first, ini, n))
     out[""] = [(first, ini, n) for ini, n, first in
                db.execute("SELECT ginitial, count(*), min(grank) FROM hw GROUP BY ginitial")]
+    for lg, ini, n, first in db.execute("SELECT lang, linitial, count(*), min(lrank) FROM hw GROUP BY lang, linitial"):
+        out.setdefault("@" + (lg or ""), []).append((first, ini, n))
     res = {k: [[ini, n] for _, ini, n in sorted(v)] for k, v in out.items()}
     side = os.path.realpath(path) + ".letters.json"
     with open(side + ".tmp", "w", encoding="utf-8") as f:
