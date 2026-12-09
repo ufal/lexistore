@@ -26,6 +26,7 @@ function lxv_css () {
 .lxv-seg:last-child{border-right:0}
 .lxv-seg b{display:block;font-family:monospace;font-size:17px;font-weight:600}
 .lxv-seg small{display:block;font-size:10px;opacity:.85}
+.lxv-seg a{color:inherit;text-decoration:none}.lxv-seg a:hover{text-decoration:underline}
 .p-prefix{background:#dbe7fb;color:#1d4f9a}.p-root,.p-stem{background:#3b4652;color:#fff}
 .p-suffix{background:#fbe3c8;color:#8a4a07}.p-ending{background:#d3efdc;color:#1d6b38}
 .p-interfix{background:#eee;color:#555}.p-infix{background:#ecdcf5;color:#6a2c8a}.p-clitic{background:#f6d6d6;color:#8a2c2c}
