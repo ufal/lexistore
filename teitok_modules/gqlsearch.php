@@ -25,22 +25,38 @@ if ( !$stores ) { $maintext .= "<div class='lx-err'>{%This project has no lexico
 $q = trim((string)($_GET['q'] ?? ''));
 $per = (int)($_GET['per'] ?? 100); if ( !in_array($per, array(20, 100, 500, 1000), true) ) $per = 100;
 
-// examples that fit this store: its own link types and fields
-$st = lx_stats($spath);
-$links = array_values(array_filter((array)($st['links'] ?? array()), 'strlen'));
-$fields = (array)($st['fields'] ?? array());
-$ex = array();
-$ex[] = array('A few entries', "MATCH (a) RETURN a.lemma LIMIT 20");
-if ( in_array('pos', $fields, true) ) $ex[] = array('Entries by part of speech', "MATCH (a) RETURN a.pos, count(*) ORDER BY count(*) DESC");
-if ( $links ) {
-	$ex[] = array('How many links of each kind', "MATCH (a)-[r]->(b) RETURN type(r), count(*) ORDER BY count(*) DESC");
-	$l = $links[0];
-	$ex[] = array("Entries and what they point to ($l)", "MATCH (a)-[:$l]->(b) RETURN a.lemma, b.lemma LIMIT 20");
-	$ex[] = array("Entries with most $l links", "MATCH (a)-[:$l]->(b) RETURN a.lemma, count(b) AS n ORDER BY n DESC LIMIT 20");
-	$ex[] = array("Two steps along $l", "MATCH (a)-[:$l]->(b)-[:$l]->(c) RETURN a.lemma, b.lemma, c.lemma LIMIT 20");
-	if ( count($links) > 1 ) { $l2 = $links[1]; $ex[] = array("Entries with both $l and $l2", "MATCH (a)-[:$l]->(b), (a)-[:$l2]->(c) RETURN DISTINCT a.lemma LIMIT 20"); };
+// examples that fit this store: its own link types, fields and headwords. Each is run once (LIMIT 1) and kept only if it
+// finds something, so no example is empty; the result is cached with the store's date (tmp/gql-examples-*.json)
+function gq_examples ( $spath ) {
+	$cache = "tmp/gql-examples-" . md5($spath . @filemtime($spath)) . ".json";
+	if ( is_file($cache) && ($c = json_decode(file_get_contents($cache), true)) ) return $c;
+	$st = lx_stats($spath); $fields = (array)($st['fields'] ?? array());
+	$ok = function ( $q ) use ( $spath ) { $r = gql_run($spath, $q . ' LIMIT 1', 1); return !isset($r['error']) && !empty($r['rows']); };
+	$ex = array(array('A few entries', "MATCH (a) RETURN a.lemma LIMIT 20"));
+	if ( in_array('pos', $fields, true) ) $ex[] = array('Entries by part of speech', "MATCH (a) RETURN a.pos, count(*) ORDER BY count(*) DESC");
+	// the link types, most frequent first
+	$r = gql_run($spath, "MATCH (a)-[r]->(b) RETURN type(r), count(*) AS n ORDER BY n DESC", 20); $types = array();
+	foreach ( ($r['rows'] ?? array()) as $row ) $types[] = $row[0];
+	if ( $types ) {
+		$ex[] = array('How many links of each kind', "MATCH (a)-[r]->(b) RETURN type(r), count(*) ORDER BY count(*) DESC");
+		$l = $types[0];
+		$ex[] = array("Entries and what they point to ($l)", "MATCH (a)-[:$l]->(b) RETURN a.lemma, b.lemma LIMIT 20");
+		$ex[] = array("Entries with most $l links", "MATCH (a)-[:$l]->(b) RETURN a.lemma, count(b) AS n ORDER BY n DESC LIMIT 20");
+		foreach ( $types as $t ) { $q = "MATCH (a)-[:$t]->(b)-[:$t]->(c) RETURN a.lemma, b.lemma, c.lemma"; if ( $ok($q) ) { $ex[] = array("Two steps along $t", "$q LIMIT 20"); break; }; };
+		for ( $i = 1; $i < count($types) && $i < 4; $i++ ) { $q = "MATCH (a)-[:$types[0]]->(b), (a)-[:$types[$i]]->(c) RETURN DISTINCT a.lemma"; if ( $ok($q) ) { $ex[] = array("Entries with both $types[0] and $types[$i]", "$q LIMIT 20"); break; }; };
+	};
+	// a real headword: its first letter, and the entry itself
+	$r = gql_run($spath, "MATCH (a) RETURN a.lemma LIMIT 1", 1); $w = (string)($r['rows'][0][0] ?? '');
+	if ( $w !== '' ) {
+		$ch = addcslashes(mb_substr($w, 0, 1, 'UTF-8'), "\\'");
+		$ex[] = array("Headwords starting with $ch", "MATCH (a) WHERE a.lemma STARTS WITH '$ch' RETURN a.lemma LIMIT 20");
+		$ex[] = array('One entry by its headword', "MATCH (a {lemma: '" . addcslashes($w, "\\'") . "'}) RETURN a, a.pos");
+	};
+	if ( is_dir('tmp') ) @file_put_contents($cache, json_encode($ex, JSON_UNESCAPED_UNICODE));
+	return $ex;
 }
-if ( in_array('lemma', $fields, true) ) $ex[] = array('Headwords starting with a letter', "MATCH (a) WHERE a.lemma STARTS WITH 'a' RETURN a.lemma LIMIT 20");
+$links = array(); $ex = gq_examples($spath);
+$st = lx_stats($spath); $links = array_values(array_filter((array)($st['links'] ?? array()), 'strlen'));
 
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>GQL</h2>
 	<span class='lx-hint'>{%a subset of GQL / Cypher, read on the store} · <a href='#gq-help'>{%syntax}</a> · <a href='" . lx_h(lx_url(array('store' => $skey))) . "'>LQL</a></span></div>
