@@ -335,30 +335,43 @@ class Gql {
 	}
 }
 
+// open a store read-only: array(db, kind) with kind 'pdo' or 'sqlite3' (the PHP of some servers has only the second)
+function gql_open ( $path ) {
+	$re = function ( $pat, $val ) {
+		return @preg_match('/^(?:' . str_replace('/', '\\/', (string)$pat) . ')$/u', (string)$val) === 1 ? 1 : 0;
+	};
+	if ( in_array('sqlite', class_exists('PDO') ? PDO::getAvailableDrivers() : array(), true) ) {
+		$db = method_exists('PDO', 'connect') ? PDO::connect('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION))
+			: new PDO('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+		$db->exec('PRAGMA query_only = 1');
+		if ( method_exists($db, 'createFunction') ) $db->createFunction('regexp', $re, 2); else $db->sqliteCreateFunction('regexp', $re, 2);
+		return array($db, 'pdo');
+	};
+	if ( class_exists('SQLite3') ) { $db = new SQLite3($path, SQLITE3_OPEN_READONLY); $db->createFunction('regexp', $re, 2); return array($db, 'sqlite3'); };
+	throw new GqlError("this server's PHP has no SQLite support (neither pdo_sqlite nor sqlite3); on Debian/Ubuntu: apt install php-sqlite3, then restart the web server");
+}
+function gql_fetch ( $dbk, $sql, $params = array() ) {
+	list($db, $kind) = $dbk;
+	if ( $kind == 'pdo' ) { $st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v); $st->execute(); return $st->fetchAll(PDO::FETCH_NUM); };
+	$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
+	$res = $st->execute(); $rows = array(); while ( $r = $res->fetchArray(SQLITE3_NUM) ) $rows[] = $r;
+	return $rows;
+}
+// the link types of a store with their numbers, most frequent first: one pass over the link index (not a query through the engine)
+function gql_linktypes ( $path ) {
+	try { $rows = gql_fetch(gql_open($path), "SELECT type, count(*) AS n FROM link GROUP BY type ORDER BY n DESC"); } catch ( Throwable $e ) { return array(); }
+	return array_map(function ( $r ) { return array($r[0], (int)$r[1]); }, $rows);
+}
+
 // run a GQL query on a store file: array(columns, rows, more, sql, seconds) or array(error)
 function gql_run ( $path, $text, $maxrows = 1000 ) {
 	try {
 		$q = Gql::parse($text);
 		list($sql, $params, $meta, $lim) = $q->sql($maxrows);
-		$re = function ( $pat, $val ) {
-			return @preg_match('/^(?:' . str_replace('/', '\\/', (string)$pat) . ')$/u', (string)$val) === 1 ? 1 : 0;
-		};
+		$dbk = gql_open($path);
 		@set_time_limit(20);
 		$t0 = microtime(true);
-		if ( in_array('sqlite', class_exists('PDO') ? PDO::getAvailableDrivers() : array(), true) ) {
-			$db = method_exists('PDO', 'connect') ? PDO::connect('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION))
-				: new PDO('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
-			$db->exec('PRAGMA query_only = 1');
-			if ( method_exists($db, 'createFunction') ) $db->createFunction('regexp', $re, 2); else $db->sqliteCreateFunction('regexp', $re, 2);
-			$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
-			$st->execute(); $rows = $st->fetchAll(PDO::FETCH_NUM);
-		} elseif ( class_exists('SQLite3') ) {    // the PHP of some servers has the sqlite3 extension but no PDO driver
-			$db = new SQLite3($path, SQLITE3_OPEN_READONLY);
-			$db->createFunction('regexp', $re, 2);
-			$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
-			$res = $st->execute(); $rows = array();
-			while ( $r = $res->fetchArray(SQLITE3_NUM) ) $rows[] = $r;
-		} else throw new GqlError("this server's PHP has no SQLite support (neither pdo_sqlite nor sqlite3); on Debian/Ubuntu: apt install php-sqlite3, then restart the web server");
+		$rows = gql_fetch($dbk, $sql, $params);
 		$more = count($rows) > $lim; if ( $more ) array_pop($rows);
 		return array('meta' => $meta, 'rows' => $rows, 'more' => $more, 'limit' => $lim, 'sql' => $sql, 'params' => $params, 'seconds' => microtime(true) - $t0);
 	} catch ( GqlError $e ) { return array('error' => $e->getMessage());

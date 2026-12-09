@@ -25,38 +25,54 @@ if ( !$stores ) { $maintext .= "<div class='lx-err'>{%This project has no lexico
 $q = trim((string)($_GET['q'] ?? ''));
 $per = (int)($_GET['per'] ?? 100); if ( !in_array($per, array(20, 100, 500, 1000), true) ) $per = 100;
 
-// examples that fit this store: its own link types, fields and headwords. Each is run once (LIMIT 1) and kept only if it
-// finds something, so no example is empty; the result is cached with the store's date (tmp/gql-examples-*.json)
-function gq_examples ( $spath ) {
-	$cache = "tmp/gql-examples-" . md5($spath . @filemtime($spath)) . ".json";
-	if ( is_file($cache) && ($c = json_decode(file_get_contents($cache), true)) ) return $c;
+// Examples that fit this store: its own link types, fields and headwords, each kept only if it finds something. Checking
+// them runs queries, so it is not done while the page loads: the page shows cheap examples at once, and a second request
+// (act=examples) builds the checked list, within a time budget, and caches it with the store's date (tmp/gql-examples-*.json).
+function gq_cachefile ( $spath ) { return "tmp/gql-examples-" . md5($spath . @filemtime($spath)) . ".json"; }
+function gq_cheap ( $spath, $st ) {
+	$ex = array(array('A few entries', "MATCH (a) RETURN a.lemma LIMIT 20"));
+	$types = gql_linktypes($spath);
+	if ( $types ) {
+		$l = $types[0][0];
+		$ex[] = array('How many links of each kind', "MATCH (a)-[r]->(b) RETURN type(r), count(*) ORDER BY count(*) DESC");
+		$ex[] = array("Entries and what they point to ($l)", "MATCH (a)-[:$l]->(b) RETURN a.lemma, b.lemma LIMIT 20");
+	};
+	return $ex;
+}
+function gq_build ( $spath, $budget = 15 ) {
+	$t0 = microtime(true); $left = function () use ( $t0, $budget ) { return $budget - (microtime(true) - $t0) > 0; };
 	$st = lx_stats($spath); $fields = (array)($st['fields'] ?? array());
-	$ok = function ( $q ) use ( $spath ) { $r = gql_run($spath, $q . ' LIMIT 1', 1); return !isset($r['error']) && !empty($r['rows']); };
+	$ok = function ( $q ) use ( $spath, $left ) { if ( !$left() ) return false; $r = gql_run($spath, $q . ' LIMIT 1', 1); return !isset($r['error']) && !empty($r['rows']); };
 	$ex = array(array('A few entries', "MATCH (a) RETURN a.lemma LIMIT 20"));
 	if ( in_array('pos', $fields, true) ) $ex[] = array('Entries by part of speech', "MATCH (a) RETURN a.pos, count(*) ORDER BY count(*) DESC");
-	// the link types, most frequent first
-	$r = gql_run($spath, "MATCH (a)-[r]->(b) RETURN type(r), count(*) AS n ORDER BY n DESC", 20); $types = array();
-	foreach ( ($r['rows'] ?? array()) as $row ) $types[] = $row[0];
+	$types = array_map(function ( $x ) { return $x[0]; }, gql_linktypes($spath));
 	if ( $types ) {
 		$ex[] = array('How many links of each kind', "MATCH (a)-[r]->(b) RETURN type(r), count(*) ORDER BY count(*) DESC");
 		$l = $types[0];
 		$ex[] = array("Entries and what they point to ($l)", "MATCH (a)-[:$l]->(b) RETURN a.lemma, b.lemma LIMIT 20");
 		$ex[] = array("Entries with most $l links", "MATCH (a)-[:$l]->(b) RETURN a.lemma, count(b) AS n ORDER BY n DESC LIMIT 20");
-		foreach ( $types as $t ) { $q = "MATCH (a)-[:$t]->(b)-[:$t]->(c) RETURN a.lemma, b.lemma, c.lemma"; if ( $ok($q) ) { $ex[] = array("Two steps along $t", "$q LIMIT 20"); break; }; };
-		for ( $i = 1; $i < count($types) && $i < 4; $i++ ) { $q = "MATCH (a)-[:$types[0]]->(b), (a)-[:$types[$i]]->(c) RETURN DISTINCT a.lemma"; if ( $ok($q) ) { $ex[] = array("Entries with both $types[0] and $types[$i]", "$q LIMIT 20"); break; }; };
+		foreach ( array_slice($types, 0, 3) as $t ) { $q = "MATCH (a)-[:$t]->(b)-[:$t]->(c) RETURN a.lemma, b.lemma, c.lemma"; if ( $ok($q) ) { $ex[] = array("Two steps along $t", "$q LIMIT 20"); break; }; };
+		for ( $i = 1; $i < count($types) && $i < 3; $i++ ) { $q = "MATCH (a)-[:$types[0]]->(b), (a)-[:$types[$i]]->(c) RETURN DISTINCT a.lemma"; if ( $ok($q) ) { $ex[] = array("Entries with both $types[0] and $types[$i]", "$q LIMIT 20"); break; }; };
 	};
-	// a real headword: its first letter, and the entry itself
-	$r = gql_run($spath, "MATCH (a) RETURN a.lemma LIMIT 1", 1); $w = (string)($r['rows'][0][0] ?? '');
+	$r = $left() ? gql_run($spath, "MATCH (a) RETURN a.lemma LIMIT 1", 1) : array(); $w = (string)($r['rows'][0][0] ?? '');
 	if ( $w !== '' ) {
 		$ch = addcslashes(mb_substr($w, 0, 1, 'UTF-8'), "\\'");
 		$ex[] = array("Headwords starting with $ch", "MATCH (a) WHERE a.lemma STARTS WITH '$ch' RETURN a.lemma LIMIT 20");
 		$ex[] = array('One entry by its headword', "MATCH (a {lemma: '" . addcslashes($w, "\\'") . "'}) RETURN a, a.pos");
 	};
-	if ( is_dir('tmp') ) @file_put_contents($cache, json_encode($ex, JSON_UNESCAPED_UNICODE));
+	if ( $left() && is_dir('tmp') ) @file_put_contents(gq_cachefile($spath), json_encode($ex, JSON_UNESCAPED_UNICODE));    // only a complete list is kept
 	return $ex;
 }
-$links = array(); $ex = gq_examples($spath);
-$st = lx_stats($spath); $links = array_values(array_filter((array)($st['links'] ?? array()), 'strlen'));
+$cached = is_file(gq_cachefile($spath)) ? json_decode(file_get_contents(gq_cachefile($spath)), true) : null;
+if ( ($_GET['act'] ?? '') == 'examples' && $spath !== '' ) {
+	header('Content-Type: application/json; charset=utf-8');
+	$list = $cached ?: gq_build($spath);
+	print json_encode(array_map(function ( $e ) use ( $skey ) { return array($e[0], $e[1], lx_url(array('store' => $skey, 'q' => $e[1]), 'gqlsearch')); }, $list), JSON_UNESCAPED_UNICODE);
+	exit;
+};
+$st = lx_stats($spath);
+$ex = $cached ?: gq_cheap($spath, $st);
+$links = array_values(array_filter((array)($st['links'] ?? array()), 'strlen'));
 
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>GQL</h2>
 	<span class='lx-hint'>{%a subset of GQL / Cypher, read on the store} · <a href='#gq-help'>{%syntax}</a> · <a href='" . lx_h(lx_url(array('store' => $skey))) . "'>LQL</a></span></div>
@@ -66,10 +82,14 @@ $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 clas
 	<div class='lx-row'><label>{%Rows} <select name='per'>";
 foreach ( array(20, 100, 500, 1000) as $n ) $maintext .= "<option" . ($n == $per ? " selected" : "") . ">$n</option>";
 $maintext .= "</select></label><button type='submit' class='lx-btn'>{%Run}</button></div></form>
-	<details class='lx-examples gq-ex'" . ($q === '' ? " open" : "") . "><summary>{%Examples} (" . count($ex) . ")</summary><ul>";
+	<details class='lx-examples gq-ex'" . ($q === '' ? " open" : "") . "><summary>{%Examples} (" . count($ex) . ")</summary><ul" . ($cached ? "" : " data-pending='" . lx_h(lx_url(array('store' => $skey, 'act' => 'examples'), 'gqlsearch')) . "'") . ">";
 foreach ( $ex as $e ) $maintext .= "<li><a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $e[1]), 'gqlsearch')) . "'>" . lx_h($e[0]) . "</a> <code>" . lx_h($e[1]) . "</code></li>";
 $maintext .= "</ul></details></section>
 <script>(function(){ var f = document.getElementById('gq-form'), t = f.querySelector('textarea');
+	var u = document.querySelector('.gq-ex ul'); if ( u && u.dataset.pending ) fetch(u.dataset.pending).then(function(r){ return r.json(); }).then(function(l){
+		u.innerHTML = ''; l.forEach(function(e){ var li = document.createElement('li'), a = document.createElement('a'), c = document.createElement('code');
+			a.href = e[2]; a.textContent = e[0]; c.textContent = e[1]; li.appendChild(a); li.appendChild(document.createTextNode(' ')); li.appendChild(c); u.appendChild(li); });
+		document.querySelector('.gq-ex summary').textContent = 'Examples (' + l.length + ')'; }).catch(function(){});
 	t.addEventListener('keydown', function(ev){ if ( ev.key == 'Enter' && !ev.shiftKey ) { ev.preventDefault(); f.submit(); } }); })();</script>";
 
 if ( $q !== '' ) {
