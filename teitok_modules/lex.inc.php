@@ -367,7 +367,7 @@ function lx_css () {
 .lx-examples li{margin:0 0 6px}.lx-examples code{font-size:12px;color:#555;background:#f6f8fa;padding:0 4px;border-radius:3px}.lx-exnote{color:#666;font-size:12px}
 .lx-pager{display:flex;gap:.5rem;margin-top:.5rem;align-items:center}
 .lx-letters{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 8px}.lx-letters a{min-width:1.6em;text-align:center;padding:2px 4px;border:1px solid #ddd;border-radius:3px;text-decoration:none}
-.lx-letters a:hover{background:#e8f0fe}.lx-letters a.on{background:#1a73e8;color:#fff;border-color:#1a73e8}.lx-tbl tr.lx-mark td{background:#fff6d6}
+.lx-letters.long{max-height:5.6em;overflow-y:auto;padding:2px;border:1px solid #eee;border-radius:3px}.lx-letters a:hover{background:#e8f0fe}.lx-letters a.on{background:#1a73e8;color:#fff;border-color:#1a73e8}.lx-tbl tr.lx-mark td{background:#fff6d6}
 .lx-nav{display:flex;justify-content:space-between;gap:1rem;margin:0 0 .5rem;font-size:.95em}
 .lx-fields a{font-family:monospace;font-size:12px;margin-right:8px}
 /* query builder */

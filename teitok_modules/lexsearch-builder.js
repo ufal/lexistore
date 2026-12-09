@@ -97,7 +97,7 @@
 
 	// ── query text ──
 	// a value that can stand without quotes: unquoted, * and ? are wildcards; quoted, it is a regular expression
-	function bare ( v ) { return /^[^\s()\[\];\/=<>"*?\\]+$/.test(v) && !/^(and|or|not|is)$/i.test(v); }
+	function bare ( v ) { return /^[\p{L}\p{N}_'-]+$/u.test(v) && !/^(and|or|not|is|has)$/i.test(v); }    // plain words only: anything else is written in quotes
 	function exact ( v ) { return bare(v) ? v : '"' + v.replace(/["\\]/g, '\\$&') + '"'; }
 	function reEsc ( v ) { return v.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&'); }
 	function condText ( c ) {
@@ -148,6 +148,7 @@
 		var field = n[1], rel = n[2], mods = Array.isArray(n[3]) ? {} : (n[3] || {}), term = n[4], quoted = n[5];
 		var other = Object.keys(mods).filter(function ( m ) { return m != 'regexp'; });
 		if ( other.length ) return null;    // ignoreCase, lang, … : not in the form
+		if ( rel == '<>' && term === '' ) return null;    // has FIELD: not a condition of the form
 		var unesc = function ( s ) { return s.replace(/\\(.)/g, '$1'); };
 		if ( field.toLowerCase() == 'cql.serverchoice' ) field = 'lemma';
 		var op;

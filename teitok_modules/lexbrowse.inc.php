@@ -80,14 +80,15 @@ foreach ( array(20, 50, 100, 200) as $n ) $maintext .= "<option" . ($n == $per ?
 $maintext .= "</select></label><button type='submit' class='lx-btn'>{%Go}</button></form>";
 
 // the letter row, in the language's order (from the store's letters file): as in pw_dict, "#" is numbers and
-// symbols, "*" other scripts, and a script with hundreds of letters gets no row
+// symbols, "*" other scripts, and a script with hundreds of letters gets no row unless the resource declares its
+// own index (header resource.index: radicals)
 $cache = "tmp/lex-letters-" . md5($spath . @filemtime($spath) . "|$res|$lang") . ".json";
 $lt = is_file($cache) ? json_decode(file_get_contents($cache), true) : null;
 if ( !$lt ) { $lt = lx_run($spath, array_merge(array('--letters'), $ra)); if ( !isset($lt['error']) && is_dir('tmp') ) @file_put_contents($cache, json_encode($lt)); };
 $ls = $lt['letters'] ?? array();
 $nreal = 0; foreach ( $ls as $l ) if ( $l[0] !== '#' && $l[0] !== '*' ) $nreal++;
-if ( $nreal && $nreal <= 80 ) {
-	$maintext .= "<div class='lx-letters'>";
+if ( $nreal && $nreal <= (!empty($lt['declared']) ? 400 : 80) ) {    // a declared index (radicals) may be long
+	$maintext .= "<div class='lx-letters" . ($nreal > 80 ? " long" : "") . "'>";    // a long row (radicals) scrolls
 	foreach ( array_merge(array_filter($ls, function ( $l ) { return $l[0] === '#'; }), array_filter($ls, function ( $l ) { return $l[0] !== '#' && $l[0] !== '*'; }), array_filter($ls, function ( $l ) { return $l[0] === '*'; })) as $l ) {
 		$label = $l[0] === '#' ? '{%0–9, symbols}' : ($l[0] === '*' ? '{%other scripts}' : lx_h($l[0]));
 		$maintext .= "<a href='" . lx_h(lx_url($base + array('letter' => $l[0]))) . "' title='" . number_format($l[1]) . "'"

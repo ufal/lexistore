@@ -76,6 +76,26 @@ CASES = {
     "light OR učitel": {"light#NOUN", "učitel#NOUN"},
     "lig* NOT *bulb": {"light#NOUN"},
     "colour = red": "unknown field",
+    "sense[ example[ text = *@lemma* ] ]": {"l-a", "light#NOUN", "vx-ucit"},   # @field: compared with the enclosing unit's value
+    "NOT sense[ example[ text = *@lemma* ] ]": {"light bulb#NOUN", "učitel#NOUN"},
+    "sense[ definition = *@lemma* ]": {"l-a", "vx-ucit"},
+    "sense[ definition = @nofield ]": "no field 'nofield'",
+    ("lexcql", "sense[ definition = @lemma ]"): "LQL",
+    "has definition & has example": {"l-a", "vx-ucit"},               # CQL's & | ! are read in LQL
+    "has example | has frame": {"l-a", "light bulb#NOUN", "light#NOUN", "vx-ucit"},
+    "! has example": {"light bulb#NOUN", "učitel#NOUN"},
+    "has sense & ! has example": {"light bulb#NOUN"},
+    ("lexcql", "has definition & has example"): "unexpected",
+    "has definition": {"l-a", "vx-ucit"},
+    "NOT has definition": {"light bulb#NOUN", "light#NOUN", "učitel#NOUN"},
+    "has sense AND NOT has example": {"light bulb#NOUN"},            # the entries with a sense, checked against the unit table
+    "has frame": {"l-a", "light bulb#NOUN", "light#NOUN", "vx-ucit"},   # frame is sense
+    "has subentry": {"light#NOUN"},
+    "has": set(),                                                     # the word: the headword "has"
+    ("lexcql", "has definition"): "unexpected",
+    "definition = *": {"l-a", "vx-ucit"},                              # only wildcards: has a text of that type
+    "NOT definition = *": {"light bulb#NOUN", "light#NOUN", "učitel#NOUN"},
+    "sense[ definition = * ] AND sense[ definition = * ]": {"l-a", "vx-ucit"},   # two different senses: at least two
     "NOT lemma = lig*": {"učitel#NOUN", "vx-ucit", "l-a"},
     "lemma != lig* AND pos is NOUN": {"učitel#NOUN"},
     "NOT (lemma = lig* OR pos = NOUN)": {"vx-ucit", "l-a"},
@@ -159,6 +179,20 @@ def check_pairs(db):
     return fails, 2
 
 
+def check_index(db):
+    """a resource's declared index (radicals): the letter row and the list follow it"""
+    fails = 0
+    row = lexq.letters(db, resource="zh-test")
+    if not row.get("declared") or [r[0] for r in row["letters"]] != ["大", "子", "#"]:
+        fails += 1
+        print(f"FAIL declared index letters: {row}")
+    got = [r["headword"] for r in lexq.browse(db, resource="zh-test", letter="子")["rows"]]
+    if got != ["学习", "学校", "ＡＢＣ"]:
+        fails += 1
+        print(f"FAIL declared index, from 子: {got}")
+    return fails, 2
+
+
 def check_export(db):
     """export registry: verdicts, well-formed output, refusals (DeriNet family: entries with links, no concepts)"""
     import io
@@ -218,12 +252,19 @@ def main():
                            check=True, capture_output=True)
             fails += check(lexq.connect(db_path), cases, key)
             if name == "ex":
+                zh = Path(tmp) / "zh.db"
+                subprocess.run([sys.executable, "-I", str(HERE / "lexstore.py"), str(zh),
+                                str(HERE.parent / "examples" / "index" / "zh-radical.lex.jsonl")], check=True, capture_output=True)
+                zf, zn = check_index(lexq.connect(zh))
+                fails += zf
+                pn_zh = zn
+            if name == "ex":
                 pf, pn = check_pairs(lexq.connect(db_path))
                 fails += pf
             if name == "deri":
                 f, k = check_export(lexq.connect(db_path))
                 fails, extra = fails + f, k
-        n = len(CASES) + len(DERI_CASES) + extra + pn
+        n = len(CASES) + len(DERI_CASES) + extra + pn + pn_zh
         print(f"{n - fails}/{n} passed")
         return 1 if fails else 0
 

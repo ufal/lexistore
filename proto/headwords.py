@@ -99,6 +99,60 @@ def _hw_fields(db):
     return out
 
 
+def _index_spec(h):
+    """the resource's declared index (header resource.index): (field, order field) or None. The headwords are
+    filed under the value of the entry's `field` instead of their first letter, the groups in the numeric order of
+    `order` (default: of the value itself, else in the language's order)"""
+    ix = (json.loads(h) if h else {}).get("resource", {}).get("index")
+    if isinstance(ix, str):
+        ix = {"field": ix}
+    if isinstance(ix, dict) and isinstance(ix.get("field"), str):
+        return ix["field"], ix.get("order") if isinstance(ix.get("order"), str) else None
+    return None
+
+
+def _entry_values(db, rid, field):
+    """the first value of an entry's own prop `field`, for every entry of the resource"""
+    out = {}
+    for eid, v in db.execute("SELECT v.eid, v.value FROM val v JOIN unit e ON e.uid = v.eid AND e.rid = ?"
+                             " WHERE v.field = ? AND v.kind = 'entry' ORDER BY v.vid", (rid, field)):
+        out.setdefault(eid, v)
+    return out
+
+
+def _number(s):
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def declared_index(db, rid, rows, idx, lang):
+    """headwords filed under a declared index: returns {row index: (group place, label)}, or None.
+    Groups are in the numeric order of their order field (the label itself if that is a number), else in the
+    language's order of the labels; entries without a value go last under "#"."""
+    h = db.execute("SELECT header FROM resource WHERE rid = ?", (rid,)).fetchone()
+    spec = _index_spec(h[0] if h else None)
+    if not spec:
+        return None
+    field, order = spec
+    label = _entry_values(db, rid, field)
+    key = _entry_values(db, rid, order) if order else label
+    groups = {}
+    for i in idx:
+        lab = label.get(rows[i][1])
+        if lab is not None:
+            groups.setdefault(lab, key.get(rows[i][1], lab))
+    nums = {lab: _number(k) for lab, k in groups.items()}
+    if all(n is not None for n in nums.values()):
+        ordered = sorted(groups, key=lambda lab: (nums[lab], lab))
+    else:
+        labs = sorted(groups)
+        ordered = [labs[j] for j in sorted(range(len(labs)), key=lambda j: collate(lang, labs)["rank"][j])] if labs else []
+    place = {lab: n for n, lab in enumerate(ordered)}
+    return {i: (place.get(label.get(rows[i][1]), len(place)), label.get(rows[i][1], "#")) for i in idx}
+
+
 def headword_rows(db):
     """(rid, eid, headword, sort key) for every lemma of every entry. The headword has the resource's other
     headword props at their place (VALLEX "nadchnout se", a French "se laver"); the sort key is the lemma first,
@@ -180,10 +234,15 @@ def build(path, quiet=False):
     for rid, idx in by_rid.items():
         c = collated[rid]
         vr = {w: (c["rank"][j], c["initial"][j]) for j, w in enumerate(words_of[rid])}
-        order, method = sorted(idx, key=lambda i: (vr[rows[i][3]][0], rows[i][1])), c["method"]
+        grp = declared_index(db, rid, rows, idx, langs[rid])    # a declared index: filed by it, then by the language's order
+        if grp:
+            order = sorted(idx, key=lambda i: (grp[i][0], vr[rows[i][3]][0], rows[i][1]))
+            method = c["method"] + "; index " + (_index_spec(db.execute("SELECT header FROM resource WHERE rid = ?", (rid,)).fetchone()[0])[0])
+        else:
+            order, method = sorted(idx, key=lambda i: (vr[rows[i][3]][0], rows[i][1])), c["method"]
         for k, i in enumerate(order):
             rank[i] = k
-            initial[i] = vr[rows[i][3]][1]
+            initial[i] = grp[i][1] if grp else vr[rows[i][3]][1]
         meta[rid] = method
         if not quiet:
             print(f"  {names[rid]}\t{len(idx)} headwords\t{method}", flush=True)

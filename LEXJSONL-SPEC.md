@@ -79,6 +79,7 @@ Beside these, a resource can say what its headword is made of:
 
 | field | meaning |
 |---|---|
+| `index` | how the headword list is filed instead of by first letter, for scripts with thousands of characters: `{"field": "x_radical", "order": "x_radical_no"}`. The browse page files each entry under its own value of `field` (the Kangxi radical, say), the groups in the numeric order of `order` (the value itself if that is a number, else the language's order), and within a group in the language's order. Without it a script with more than 80 letters gets no letter row. A string is the same as `{"field": …}` |
 | `headword` | the entry props that make up the headword, in the order shown (default `["lemma"]`). VALLEX gives `["lemma", "refl"]`: the headword is "nadchnout se", while `lemma` stays "nadchnout" for searching. It is declared per resource, not per language: Czech valency lexicons list "brát se", a Dutch dictionary has "wassen", and a French one may give `["refl", "lemma"]` for "se laver". The list is always sorted by the lemma first, so "se laver" is filed under L |
 
 A TEITOK project can override any of these per resource without rebuilding

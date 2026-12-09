@@ -66,6 +66,9 @@ if ( $tab == 'help' ) {
 	<dt>frame[ slot[ functor == ADDR ] ]</dt><dd>brackets nest</dd>
 	<dt>pos is VERB AND NOT frame[ slot[ functor == LOC ] ]</dt><dd>no such part</dd>
 	<dt>derived-from[ lemma == <i>word</i> ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
+	<dt>a &amp; b &nbsp; a | b &nbsp; ! a</dt><dd>CQL's spelling of AND, OR and NOT (with spaces around them); not in LexCQL</dd>
+	<dt>sense[ definition = *@lemma* ]</dt><dd><code>@name</code> is the value of another field of the enclosing unit (here the entry's lemma); in quotes <code>&quot;@name&quot;</code> is the plain text</dd>
+	<dt>has definition &nbsp; NOT has etymology</dt><dd>the entry has a value of that field, or a part (<code>has sense</code>, <code>has example</code>) or a link (<code>has derived-from</code>, <code>has ^see</code>)</dd>
 	<dt>NOT pos = VERB &nbsp; pos != VERB</dt><dd>entries with no such value, also those without the field; <code>pos &lt;&gt; VERB</code> asks for another value. <code>NOT</code> stands before a clause, a part or <code>( … )</code></dd>
 	<dt>resource = vallex*</dt><dd>entries of one resource (dictionary) of a lexicon</dd>
 	<dt>*</dt><dd>every entry; <code>* ; count by pos</code> counts over the whole lexicon</dd>
