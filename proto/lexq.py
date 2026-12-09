@@ -1200,6 +1200,9 @@ def read_query(meta, query, ql="lql", raw=False):
     """the query tree and command of a query in LQL or in a front-end language (dcql: DeriSearch's DCQL, dcql.py)"""
     if ql == "dcql":
         dcql = _front_end("dcql")
+        if ";" in re.sub(r'"(?:\\.|[^"\\])*"', "", query):
+            raise QueryError("commands (; count by …, ; list …) are LQL, not DCQL: use the LQL query shown under the "
+                             "results, or switch the query language to LQL", "unsupported")
         return dcql.parse(query, lambda f: f in meta.props, lambda x: x in meta.links), None
     if ql == "lexcql":
         tree, cmd = Parser(lex(query), meta.links).query()

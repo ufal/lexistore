@@ -81,6 +81,7 @@ CASES = {
     "sense[ definition = *@lemma* ]": {"l-a", "vx-ucit"},
     "sense[ definition = @nofield ]": "no field 'nofield'",
     ("lexcql", "sense[ definition = @lemma ]"): "LQL",
+    ("dcql", '[lemma="light"] ; count by pos'): "are LQL, not DCQL",
     "has definition & has example": {"l-a", "vx-ucit"},               # CQL's & | ! are read in LQL
     "has example | has frame": {"l-a", "light bulb#NOUN", "light#NOUN", "vx-ucit"},
     "! has example": {"light bulb#NOUN", "učitel#NOUN"},
