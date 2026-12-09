@@ -340,17 +340,25 @@ function gql_run ( $path, $text, $maxrows = 1000 ) {
 	try {
 		$q = Gql::parse($text);
 		list($sql, $params, $meta, $lim) = $q->sql($maxrows);
-		$db = method_exists('PDO', 'connect') ? PDO::connect('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION))
-			: new PDO('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
-		$db->exec('PRAGMA query_only = 1');
 		$re = function ( $pat, $val ) {
 			return @preg_match('/^(?:' . str_replace('/', '\\/', (string)$pat) . ')$/u', (string)$val) === 1 ? 1 : 0;
 		};
-		if ( method_exists($db, 'createFunction') ) $db->createFunction('regexp', $re, 2); else $db->sqliteCreateFunction('regexp', $re, 2);
 		@set_time_limit(20);
 		$t0 = microtime(true);
-		$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
-		$st->execute(); $rows = $st->fetchAll(PDO::FETCH_NUM);
+		if ( in_array('sqlite', class_exists('PDO') ? PDO::getAvailableDrivers() : array(), true) ) {
+			$db = method_exists('PDO', 'connect') ? PDO::connect('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION))
+				: new PDO('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+			$db->exec('PRAGMA query_only = 1');
+			if ( method_exists($db, 'createFunction') ) $db->createFunction('regexp', $re, 2); else $db->sqliteCreateFunction('regexp', $re, 2);
+			$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
+			$st->execute(); $rows = $st->fetchAll(PDO::FETCH_NUM);
+		} elseif ( class_exists('SQLite3') ) {    // the PHP of some servers has the sqlite3 extension but no PDO driver
+			$db = new SQLite3($path, SQLITE3_OPEN_READONLY);
+			$db->createFunction('regexp', $re, 2);
+			$st = $db->prepare($sql); foreach ( $params as $k => $v ) $st->bindValue($k, $v);
+			$res = $st->execute(); $rows = array();
+			while ( $r = $res->fetchArray(SQLITE3_NUM) ) $rows[] = $r;
+		} else throw new GqlError("this server's PHP has no SQLite support (neither pdo_sqlite nor sqlite3); on Debian/Ubuntu: apt install php-sqlite3, then restart the web server");
 		$more = count($rows) > $lim; if ( $more ) array_pop($rows);
 		return array('meta' => $meta, 'rows' => $rows, 'more' => $more, 'limit' => $lim, 'sql' => $sql, 'params' => $params, 'seconds' => microtime(true) - $t0);
 	} catch ( GqlError $e ) { return array('error' => $e->getMessage());
