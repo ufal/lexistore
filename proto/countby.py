@@ -7,11 +7,55 @@ of one slot is not paired with the case of another. Two fields that never meet l
 forms and one of slots) are paired per entry. As for one field, an entry's own value, where it has one,
 stands for the values below it. An entry without one of the two values is in no row.
 """
+import re
+
+from lexq import QueryError
+
 LIMIT = 500
+
+
+CALC = re.compile(r"(length|count)\(([^()]+)\)$", re.I)
+
+
+def _computed(n, fn, arg, meta, ids, params):
+    """SQL of (eid, uid, last, kind, value) of a computed number: length(FIELD) of each value, count(PART) of an entry"""
+    within = f" AND eid IN ({ids})" if ids else ""
+    if fn == "length":
+        params[f"cf{n}"] = arg
+        return (f"SELECT eid, uid, last, kind, CAST(length(value) AS TEXT) FROM val WHERE field = :cf{n}{within}"
+                f" AND (kind = 'entry' OR eid NOT IN (SELECT eid FROM val WHERE field = :cf{n} AND kind = 'entry'))")
+    if arg in meta.kinds:     # one pass over the parts, grouped by entry
+        params[f"cf{n}"] = arg
+        per = f"SELECT eid AS k, count(*) AS n FROM unit WHERE kind = :cf{n} GROUP BY eid"
+    else:
+        back = arg.startswith("^")
+        link = arg[1:] if back else arg
+        if link not in meta.links:
+            raise QueryError(f"count({arg}): no such part or link; known: {', '.join(sorted(meta.kinds | meta.links))}")
+        params[f"cf{n}"] = link
+        side = "l.target" if back else "l.uid"
+        per = (f"SELECT u.eid AS k, count(*) AS n FROM link l JOIN unit u ON u.uid = {side}"
+               f" WHERE l.type = :cf{n} GROUP BY u.eid")
+    return (f"SELECT e.uid, e.uid, e.last, 'entry', CAST(coalesce(p.n, 0) AS TEXT) FROM unit e"
+            f" LEFT JOIN ({per}) p ON p.k = e.uid WHERE e.kind = 'entry'"
+            + (f" AND e.uid IN ({ids})" if ids else ""))
+
+
+def single(db, meta, field, ids, params):
+    """`; count by length(lemma)` / `count(sense)`: entries per computed number, in numeric order"""
+    params = dict(params)
+    sql = _values(0, field, meta, ids, params)
+    rows = db.execute(f"WITH a(eid, uid, last, kind, v) AS MATERIALIZED ({sql})"
+                      f" SELECT v, count(DISTINCT eid) FROM a GROUP BY v ORDER BY CAST(v AS REAL) LIMIT {LIMIT}",
+                      params).fetchall()
+    return [[v, n] for v, n in rows]
 
 
 def _values(n, field, meta, ids, params):
     """SQL of (eid, uid, last, kind, norm) of one field; ids: the SQL of the entries counted, or None"""
+    m = CALC.match(field)
+    if m:
+        return _computed(n, m[1].lower(), m[2].strip(), meta, ids, params)
     within = f" AND eid IN ({ids})" if ids else ""
     if field == "resource" or (field in meta.res and field not in meta.props):
         rows = []

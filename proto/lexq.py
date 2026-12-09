@@ -43,6 +43,7 @@ Language (QUERY-SPEC.md):
                      subentry, main-entry, see, …);  ^link[ … ] follows it backwards.
     NOT part[ … ]    no such part;   a NOT b  =  a and not b
     ; count by FIELD[, FIELD]         instead of a list of entries (FIELD or resource)
+    ; list KIND                       the parts of that kind that matched (example, sense, …), each with its entry
   At the top level (outside brackets) a field matches anywhere in the entry, as in flat LexFCS.
   lemma is the headword only: a translation unit's lemma is the translation index, not a second headword.
 """
@@ -93,6 +94,7 @@ def fold(s):
 
 
 # ── lexer ──────────────────────────────────────────────────────────────
+CALC = re.compile(r"(length|count)\(\s*([^()\s]+)\s*\)$", re.I)     # computed values: length(lemma), count(sense)
 REF = re.compile(r"([*?]*)@([A-Za-z_][\w-]*)([*?]*)$")    # @name, with wildcards round it: a reference to a field
 CQL_OPS = {"&": "AND", "|": "OR", "!": "NOT"}     # CQL's own spelling, standalone, in LQL (not in LexCQL)
 TOKEN = re.compile(r'\s*(?:(?P<q>"(?:\\.|[^"\\])*")|(?P<sym>==|!=|<>|<=|>=|[()\[\];/=<>])|(?P<w>(?:[^\s()\[\];/=<>"!]|!(?!=))+))')
@@ -277,6 +279,25 @@ class Parser:
             return self.has()
         return self.search()
 
+    def computed(self, fn):
+        """length(FIELD) REL N, count(PART) REL N: a number computed from the entry, compared with a number"""
+        self.take()
+        arg = self.take()[1]
+        self.expect(")")
+        shown = f"{fn}({arg})"
+        kind, rel = self.take()
+        if kind != "sym" or rel not in self.RELS:
+            raise QueryError(f"{shown} is a number: compare it, {shown} >= 3")
+        tt, term = self.take()
+        if tt not in ("word", "term") or not NUMBER.fullmatch(term or ""):
+            raise QueryError(f"{shown} {rel} needs a number, found {term!r}", "relation")
+        if self.raw:
+            return ("SEARCH", shown, rel, {}, term, False)
+        negated = rel == "!="
+        rel = "==" if rel in ("=", "!=") else rel
+        node = ("SEARCH", arg, rel, {"calc": fn}, term)
+        return ("NOTPART", node) if negated else node
+
     def has_what(self):
         """`has NAME` (a part, a link or a field): the next word is a name, not AND, OR, NOT, is, a relation or a bracket"""
         typ, v = self.peek(1)
@@ -371,6 +392,8 @@ class Parser:
             raise QueryError(f"expected a search term, found {v!r}")
         nt, nv = self.peek()
         rel = None
+        if self.running and typ == "word" and v.lower() in ("length", "count") and (nt, nv) == ("sym", "("):
+            return self.computed(v.lower())
         if typ == "word" and ((nt == "sym" and nv in self.RELS) or (nt == "word" and nv.lower() == "is")):
             index = v
             rel = self.take()[1].lower()
@@ -533,6 +556,8 @@ class Compiler:
 
     # ── value and text matching (v = val alias, x = text alias) ──
     def val_match(self, v, rel, mods, term, correlated):
+        if mods.get("calc") == "length":
+            return self.calc_cond(f"{v}.value", rel, term)
         if mods.get("ref"):
             return self.ref_cond(f"{v}.value", rel, mods, False)
         if rel in NUMREL:
@@ -603,6 +628,30 @@ class Compiler:
             out += f"{indexed} >= {self.p(pv)} AND {indexed} < {self.p(pv + chr(0x10FFFF))} AND "
         return out
 
+    def calc_cond(self, tv, rel, term):
+        """length(FIELD) REL N over the value TV"""
+        op = {"==": "=", "=": "="}.get(rel, rel)
+        return f"length({tv}) {op} {self.p(float(term))}"
+
+    def count_cond(self, c, mods, rel, term, kind):
+        """count(PART) REL N: the parts (or links) of that kind inside the unit C"""
+        op = {"==": "=", "=": "="}.get(rel, rel)
+        d = self.alias("d")
+        if kind in self.meta.kinds:
+            n = (f"(SELECT count(*) FROM unit {d} WHERE {d}.eid = {c}.eid AND {d}.uid > {c}.uid AND {d}.uid <= {c}.last"
+                 f" AND {d}.kind = {self.p(kind)})")
+        else:
+            back = kind.startswith("^")
+            link = kind[1:] if back else kind
+            if link not in self.meta.links:
+                known = sorted(self.meta.kinds | self.meta.links)
+                raise QueryError(f"count({kind}): no such part or link; known: {', '.join(known)}", "index")
+            la, sa = self.alias("l"), self.alias("s")
+            n = (f"(SELECT count(*) FROM link {la} JOIN unit {sa} ON {sa}.uid = {la}.uid"
+                 f" WHERE {self.link_type(la, link)} AND " + (f"{la}.target BETWEEN {c}.uid AND {c}.last" if back else
+                 f"{la}.uid BETWEEN {c}.uid AND {c}.last AND {sa}.eid = {c}.eid") + ")")
+        return f"{n} {op} {self.p(float(term))}"
+
     def ref_cond(self, tv, rel, mods, text):
         """TV compared with the value of the field `@name` as seen from the unit being checked: looking outward, from
         the enclosing part up to the entry (the unit's own values only at the entry itself)"""
@@ -620,6 +669,8 @@ class Compiler:
                 f" AND lxref({self.p(pre + chr(0) + suf + chr(0) + flags)}, {tv}, {r}.value))")
 
     def text_match(self, x, rel, mods, term):
+        if mods.get("calc") == "length":
+            return self.calc_cond(f"{x}.value", rel, term)
         if mods.get("ref"):
             return self.ref_cond(f"{x}.value", rel, mods, True)
         icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
@@ -746,7 +797,7 @@ class Compiler:
         if op == "ALL":
             return INF
         _, index, rel, mods, term = node
-        if mods.get("ref") or mods.get("regexp") or rel == "<>" or rel in NUMREL or term.startswith(("*", "?")):
+        if mods.get("ref") or mods.get("calc") or mods.get("regexp") or rel == "<>" or rel in NUMREL or term.startswith(("*", "?")):
             return INF
         total = 0
         sub = Compiler(self.db, self.meta)
@@ -901,7 +952,7 @@ class Compiler:
 
     def gen_leaf(self, node, level):
         _, index, rel, mods, term = node
-        if mods.get("ref"):      # compares two values of one entry: the units of this level, each checked
+        if mods.get("ref") or mods.get("calc") == "count":      # compares two values of one entry: the units of this level, each checked
             c = self.alias("c")
             return (f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level if level != ENTRY_OWN else 'entry')}"
                     f" AND ({self.pred(node, level, c)})")
@@ -1009,6 +1060,8 @@ class Compiler:
                     f" AND {d}.kind = {self.p(kind)} AND ({self.pred(inner, kind, d)}))")
         _, index, rel, mods, term = node
         self._ctx = (c, level)
+        if mods.get("calc") == "count":
+            return self.count_cond(c, mods, rel, term, index)
         ors = []
         for kind_src, name, kind in self.resolve(index):
             if kind_src == "res":
@@ -1190,13 +1243,23 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
     params = c.params
     if show_sql:
         print(s, params, file=sys.stderr)
+    listing = None
+    if cmd and cmd[0].lower() == "list":      # ; list KIND: the parts that matched, not their entries
+        if len(cmd) != 2:
+            raise QueryError("list takes one kind of part: ; list example")
+        listing, cmd = KIND_ALIAS.get(cmd[1].lower(), cmd[1].lower()), None
+        if listing == "entry":
+            listing = None
+        elif listing not in meta.kinds:
+            raise QueryError(f"list {cmd_word(listing)}: no such part; known: {', '.join(sorted(meta.kinds - {'entry'}))}")
     if cmd:
         words = [w.lower() for w in cmd]
-        by = [f for f in re.split(r"[\s,]+", " ".join(words[2:])) if f] if words[:2] == ["count", "by"] else []
+        by = re.findall(r"\w+\s*\([^()]*\)|[^\s,]+", " ".join(words[2:])) if words[:2] == ["count", "by"] else []
+        by = [re.sub(r"\s+", "", f) for f in by]
         if len(by) == 2:
             keys = []
             for f in by:
-                if f == "resource" or (f in meta.res and f not in meta.props):
+                if f == "resource" or (f in meta.res and f not in meta.props) or CALC.match(f):
                     keys.append(f)
                     continue
                 src = c.resolve(f)
@@ -1213,7 +1276,9 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
             words = ["count", "by", by[0]]
         if len(words) == 3 and words[:2] == ["count", "by"]:
             field = words[2]
-            if field == "resource":
+            if CALC.match(field):
+                rows = _front_end("countby").single(db, meta, field, None if everything else s, {} if everything else params)
+            elif field == "resource":
                 where, p = ("e.kind = 'entry'", {}) if everything else (f"e.uid IN ({s})", params)
                 rows = db.execute(f"SELECT r.name, count(*) FROM unit e JOIN resource r ON r.rid = e.rid"
                                   f" WHERE {where} GROUP BY r.name ORDER BY 2 DESC", p).fetchall()
@@ -1261,6 +1326,8 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
     if resources:    # only entries of these resources (names)
         rids = [r[0] for r in db.execute(f"SELECT rid FROM resource WHERE name IN ({','.join('?' * len(resources))})", list(resources))]
         s = f"SELECT id FROM ({s}) WHERE id IN (SELECT uid FROM unit WHERE kind = 'entry' AND rid IN ({','.join(str(r) for r in rids) or 'NULL'}))"
+    if listing:
+        return list_parts(db, c, tree, listing, s, everything, limit, offset, t0)
     if everything and not resources:    # one page of entries and their number, not the list of all of them
         total = db.execute("SELECT count(*) FROM unit WHERE kind = 'entry'").fetchone()[0]
         page = [r[0] for r in db.execute("SELECT uid FROM unit WHERE kind = 'entry' ORDER BY uid LIMIT ? OFFSET ?",
@@ -1274,6 +1341,57 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
         dcql = _front_end("dcql")
         out["lql"] = dcql.to_lql(tree)
     return out
+
+
+def cmd_word(w):
+    return w
+
+
+def _list_sources(node, kind, via=()):
+    """the clauses that name this kind of part and hold for it: [(PART node, enclosing PART nodes)]; clauses under
+    NOT, or on a linked entry, say nothing about the parts that are listed"""
+    op = node[0]
+    if op in ("AND", "OR"):
+        return _list_sources(node[1], kind, via) + _list_sources(node[2], kind, via)
+    if op == "NOT":
+        return _list_sources(node[1], kind, via)
+    if op == "PART" and node[1] != "entry":
+        if node[1] == kind:
+            return [(node, via)]
+        return _list_sources(node[2], kind, via + (node,))
+    return []
+
+
+def list_parts(db, c, tree, kind, s, everything, limit, offset, t0):
+    """`; list KIND`: the parts of that kind that the query's brackets matched (every one in the matching entries
+    where it has no bracket of that kind), each with the entry it belongs to"""
+    sources = [] if tree == ["ALL"] else _list_sources(tree, kind)
+    sets = []
+    for node, via in sources:
+        sel = f"SELECT id FROM ({c.gen(node[2], kind)})"
+        for outer in reversed(via):          # inside a part of the enclosing kind that matches too
+            o = c.alias("o")
+            q = c.alias("q")
+            sel = (f"SELECT u.uid AS id FROM unit u WHERE u.kind = {c.p(kind)} AND EXISTS (SELECT 1 FROM unit {q}"
+                   f" WHERE {q}.uid IN ({c.gen(outer[2], outer[1])}) AND u.uid > {q}.uid AND u.uid <= {q}.last"
+                   f" AND u.eid = {q}.eid) AND u.uid IN ({sel})")
+        sets.append(sel)
+    base = "1" if everything else f"u.eid IN ({s})"
+    where = f"u.kind = {c.p(kind)} AND {base}"
+    if sets:
+        where += " AND u.uid IN (" + " UNION ".join(f"SELECT id FROM ({x})" for x in sets) + ")"
+    total = db.execute(f"SELECT count(*) FROM unit u WHERE {where}", c.params).fetchone()[0]
+    page = db.execute(f"SELECT u.uid, u.eid, u.lid, u.n FROM unit u WHERE {where} ORDER BY u.uid LIMIT :lim OFFSET :off",
+                      {**c.params, "lim": int(limit), "off": int(offset)}).fetchall()
+    rows = []
+    for uid, eid, lid, n in page:
+        row = {"uid": uid, "kind": kind, "id": lid, "n": n, "entry": entry_row(db, eid), "props": {}, "texts": []}
+        for f, v in db.execute("SELECT field, value FROM val WHERE uid = ? AND eid = ? ORDER BY vid", (uid, eid)):
+            row["props"].setdefault(f, []).append(v)
+        for t, v in db.execute("SELECT type, value FROM text WHERE uid = ? ORDER BY tid", (uid,)):
+            row["texts"].append([t, v])
+        rows.append(row)
+    return {"list": kind, "total": total, "rows": rows, "seconds": time.time() - t0}
 
 
 _HW_FIELDS = {}
@@ -1856,7 +1974,11 @@ def main(argv):
     if as_json:
         print(json.dumps(res, ensure_ascii=False))
         return 0
-    if "count_by" in res:
+    if "list" in res:
+        print(f"{res['total']} {res['list']}s")
+        for r in res["rows"]:
+            print(f"  {r['entry']['lemma']:24} " + " | ".join(v for _, v in r["texts"]))
+    elif "count_by" in res:
         for v, n in res["rows"]:
             print(f"{n:8}  {v}")
     else:

@@ -86,6 +86,14 @@ CASES = {
     "! has example": {"light bulb#NOUN", "učitel#NOUN"},
     "has sense & ! has example": {"light bulb#NOUN"},
     ("lexcql", "has definition & has example"): "unexpected",
+    "length(lemma) = 5": {"light#NOUN"},                               # computed numbers
+    "length(lemma) != 5": {"l-a", "light bulb#NOUN", "učitel#NOUN", "vx-ucit"},
+    "count(sense) >= 2": {"l-a", "light#NOUN", "vx-ucit"},
+    "count(example) = 0": {"light bulb#NOUN", "učitel#NOUN"},
+    "sense[ length(definition) > 20 ]": {"vx-ucit"},
+    "length(lemma) = x": "needs a number",
+    "count(nothing) = 1": "no such part",
+    ("lexcql", "length(lemma) = 5"): "unexpected",
     "has definition": {"l-a", "vx-ucit"},
     "NOT has definition": {"light bulb#NOUN", "light#NOUN", "učitel#NOUN"},
     "has sense AND NOT has example": {"light bulb#NOUN"},            # the entries with a sense, checked against the unit table
@@ -160,6 +168,17 @@ def check(db, cases, key):
     return fails
 
 
+def check_list(db):
+    """; list KIND: the parts that matched"""
+    fails = 0
+    for q, want in (("example[ text = *light* ] ; list example", 2), ("lemma = light ; list sense", 3), ("* ; list example", 7)):
+        res = lexq.run(db, q)
+        if res.get("list") is None or res["total"] != want or len(res["rows"]) != want:
+            fails += 1
+            print(f"FAIL {q}: {res.get('total')} {res.get('list')}, wanted {want}")
+    return fails, 3
+
+
 def check_pairs(db):
     """count by two fields: values of one part are paired, not those of different parts"""
     fails = 0
@@ -176,7 +195,13 @@ def check_pairs(db):
             fails += 1
             print(f"FAIL pair {a}, {b}: {n} counted, {m} found")
             break
-    return fails, 2
+    for q, want in (("* ; count by length(lemma)", [["1", 1], ["4", 1], ["5", 1], ["6", 2], ["10", 1]]),
+                    ("* ; count by count(sense)", [["0", 1], ["1", 1], ["2", 2], ["3", 1]])):
+        got = lexq.run(db, q)["rows"]
+        if got != want:
+            fails += 1
+            print(f"FAIL {q}: {got}")
+    return fails, 4
 
 
 def check_index(db):
@@ -260,7 +285,8 @@ def main():
                 pn_zh = zn
             if name == "ex":
                 pf, pn = check_pairs(lexq.connect(db_path))
-                fails += pf
+                lf, ln = check_list(lexq.connect(db_path))
+                fails, pn = fails + pf + lf, pn + ln
             if name == "deri":
                 f, k = check_export(lexq.connect(db_path))
                 fails, extra = fails + f, k

@@ -149,6 +149,8 @@
 		var other = Object.keys(mods).filter(function ( m ) { return m != 'regexp'; });
 		if ( other.length ) return null;    // ignoreCase, lang, … : not in the form
 		if ( rel == '<>' && term === '' ) return null;    // has FIELD: not a condition of the form
+		if ( /\(/.test(field) ) return null;    // length(F), count(P): computed numbers, not in the form
+		if ( !quoted && /^[*?]*@[A-Za-z_]/.test(term) ) return null;    // @name: a reference, not text
 		var unesc = function ( s ) { return s.replace(/\\(.)/g, '$1'); };
 		if ( field.toLowerCase() == 'cql.serverchoice' ) field = 'lemma';
 		var op;

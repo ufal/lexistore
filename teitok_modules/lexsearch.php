@@ -68,6 +68,8 @@ if ( $tab == 'help' ) {
 	<dt>derived-from[ lemma == <i>word</i> ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
 	<dt>a &amp; b &nbsp; a | b &nbsp; ! a</dt><dd>CQL's spelling of AND, OR and NOT (with spaces around them); not in LexCQL</dd>
 	<dt>sense[ definition = *@lemma* ]</dt><dd><code>@name</code> is the value of another field of the enclosing unit (here the entry's lemma); in quotes <code>&quot;@name&quot;</code> is the plain text</dd>
+	<dt>length(lemma) = 8 &nbsp; count(sense) &gt;= 3</dt><dd>computed numbers: the length of a value, the number of parts (<code>count(example)</code>) or links (<code>count(^see)</code>); also <code>; count by length(lemma)</code></dd>
+	<dt>example[ text = kind ] ; list example</dt><dd>shows the parts that matched (here the example sentences, each with its entry) instead of the entries; <code>list sense</code>, <code>list etymology</code> …</dd>
 	<dt>has definition &nbsp; NOT has etymology</dt><dd>the entry has a value of that field, or a part (<code>has sense</code>, <code>has example</code>) or a link (<code>has derived-from</code>, <code>has ^see</code>)</dd>
 	<dt>NOT pos = VERB &nbsp; pos != VERB</dt><dd>entries with no such value, also those without the field; <code>pos &lt;&gt; VERB</code> asks for another value. <code>NOT</code> stands before a clause, a part or <code>( … )</code></dd>
 	<dt>resource = vallex*</dt><dd>entries of one resource (dictionary) of a lexicon</dd>
@@ -176,6 +178,26 @@ $res = lx_run($spath, array($q, '--json', '--limit', (string)$per, '--offset', (
 $maintext .= "<section class='lx-panel'>";
 if ( isset($res['error']) ) { $maintext .= "<div class='lx-err'>" . lx_h($res['error']) . "</div></section></div></div>"; return; };
 $secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span>";
+if ( isset($res['list']) ) {    // ; list KIND: the parts that matched, each with its entry
+	$n = $res['total']; $kn = lx_h($res['list']);
+	$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>" . number_format($n) . " $kn" . ($n == 1 ? "" : "s") . "</h2>"
+		. "<span class='lx-hint'>" . ($n > $per ? ($start + 1) . "–" . min($n, $start + $per) : "") . "</span>$secs</div>";
+	if ( $n > 0 ) {
+		$maintext .= "<table class='lx-tbl'><tr><th>{%headword}</th><th>$kn</th></tr>";
+		foreach ( $res['rows'] as $r ) {
+			$cell = array();
+			foreach ( $r['texts'] as $t ) $cell[] = ( $t[0] === 'text' ? '' : "<i class='lx-hint'>" . lx_h($t[0]) . "</i> " ) . lx_h($t[1]);
+			foreach ( $r['props'] as $f => $vs ) if ( strpos($f, 'x_') !== 0 ) $cell[] = "<span class='lx-hint'>" . lx_h($f) . ":</span> " . lx_h(implode(', ', $vs));
+			$maintext .= "<tr><td><a href='" . lx_h(lx_entry_url($skey, $r['entry']['uid'], array('q' => $q, 'start' => $start) + $qlp)) . "'>" . lx_h($r['entry']['lemma']) . "</a></td><td>" . implode("<br>", $cell) . "</td></tr>";
+		};
+		$maintext .= "</table><div class='lx-pager'>";
+		if ( $start > 0 ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => max(0, $start - $per)) + $qlp)) . "'>← {%previous}</a>";
+		if ( $start + $per < $n ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => $start + $per) + $qlp)) . "'>{%next} →</a>";
+		$maintext .= "</div>";
+	};
+	$maintext .= "</section></div></div>";
+	return;
+}
 if ( isset($res['fields']) ) {    // two fields
 	require_once( __DIR__ . '/lexcount.inc.php' );
 	$base = trim(preg_replace('/;\s*count\s+by\s+[^;"]+$/i', '', $q));
