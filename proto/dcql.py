@@ -258,7 +258,8 @@ def to_lql(node):
         if mods.get("regexp"):      # anchored(pattern): LQL's quoted term is anchored by itself
             return f"{f} = {_q(term[1:-1], True)}"
         if rel == "==":
-            return f"{f} == {_q(re.sub(r'\\([*?\\])', r'\1', term))}"
+            literal = re.sub(r"\\([*?\\])", r"\1", term)    # the matcher's escapes undone
+            return f"{f} == {_q(literal)}"
         return f"{f} {rel} {_q(term)}"
     if op == "ALL":
         return "lemma = *"
