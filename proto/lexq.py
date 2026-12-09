@@ -3,7 +3,8 @@
 
 LQL is LexCQL plus brackets. A query with no brackets is LexCQL.
 
-Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql]
+Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql] [--ql lexcql|dcql]
+       (--ql dcql: the query is DCQL, DeriSearch's language, read by dcql.py; QUERY-SPEC.md §11)
        lexq.py STORE.db --entry UID        the entry containing unit UID, rebuilt as JSON
        lexq.py STORE.db --concepts [--resource R]   every concept: id, label, props, how many units link to it
        lexq.py STORE.db --concept ID [--resource R] the words linked to concept ID: resource, headword, the
@@ -17,18 +18,20 @@ Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql]
        lexq.py STORE.db --neighbours UID [--resource R] [--lang L]  the headwords before and after an entry
        lexq.py STORE.db --letters [--resource R] [--lang L]   the letter row, in order, with counts
        lexq.py STORE.db --languages        the languages of the headword list, with counts per resource
-       lexq.py STORE.db --parse QUERY      the query's structure as JSON (for a query builder)
+       lexq.py STORE.db --parse QUERY [--ql dcql]   the query's structure as JSON (for a query builder)
        lexq.py STORE.db --suggest FIELD PREFIX [--kind KIND] [--limit N]   values starting with PREFIX
        lexq.py STORE.db --stats            resources and declared fields, as JSON
        lexq.py STORE.db --schema           what a query builder needs: per unit kind its fields (with the
                                            values of closed fields), texts, parts and links, as JSON
 
-Language (README §5.3):
-  LexCQL as specified: [index relation[/modifier…]] term, AND / OR left to right, ( ).
-    relations  =  tokenised (default; case-insensitive, accents respected)
-               == exact whole value          <> not equal          is  vocabulary value (UD default)
-    modifiers  /ignoreCase /respectCase /ignoreAccents /respectAccents /regexp /lang=xx
-    masking    * and ? unless /regexp; \\ escapes
+Language (QUERY-SPEC.md):
+  field = word        the whole value, * and ? as wildcards, ignoring case
+  field = "pattern"   a regular expression over the whole value (%c ignore case, %d ignore accents)
+  field == string     exactly this string;  <> not this string;  is  vocabulary value;  < <= > >= numbers
+  In running text (definitions, examples, …) and in segmentation, = looks for a word.
+  != is NOT … =.  resource is a field: the name of the resource an entry is in.
+  A term on its own is lemma = term.  AND / OR / NOT left to right, ( ); NOT also before a clause.
+  --ql lexcql reads LexCQL as LexFCS specifies it instead (what the FCS endpoint does).
   Extensions:
     part[ … ]        a part of this kind anywhere below (sense, form, component, example,
                      translation, etymology, slot; aliases morph = component, frame = sense,
@@ -39,14 +42,16 @@ Language (README §5.3):
     link[ … ]        follow a link from this part's subtree to a target entry (derived-from,
                      subentry, main-entry, see, …);  ^link[ … ] follows it backwards.
     NOT part[ … ]    no such part;   a NOT b  =  a and not b
-    ; count by FIELD | resource       instead of a list of entries
+    ; count by FIELD[, FIELD]         instead of a list of entries (FIELD or resource)
   At the top level (outside brackets) a field matches anywhere in the entry, as in flat LexFCS.
   lemma is the headword only: a translation unit's lemma is the translation index, not a second headword.
 """
 import difflib
 import fnmatch
+import importlib
 from collections import Counter
 import json
+import os
 import re
 from collections import defaultdict
 import sqlite3
@@ -66,6 +71,8 @@ def _at_entry(level):
     """the top level, flat or restricted to the entry unit's own values"""
     return level == "entry" or level == ENTRY_OWN
 TEXT_TYPES = {"definition", "gloss", "text", "note"}
+NUMREL = ("<", ">", "<=", ">=")
+NUMBER = re.compile(r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 UD_PREFIXES = ("https://universaldependencies.org/u/pos/", "https://universaldependencies.org/u/feat/")
 
 
@@ -86,7 +93,7 @@ def fold(s):
 
 
 # ── lexer ──────────────────────────────────────────────────────────────
-TOKEN = re.compile(r'\s*(?:(?P<q>"(?:\\.|[^"\\])*")|(?P<sym>==|<>|<=|>=|[()\[\];/=<>])|(?P<w>[^\s()\[\];/=<>"]+))')
+TOKEN = re.compile(r'\s*(?:(?P<q>"(?:\\.|[^"\\])*")|(?P<sym>==|!=|<>|<=|>=|[()\[\];/=<>])|(?P<w>(?:[^\s()\[\];/=<>"!]|!(?!=))+))')
 
 
 def lex(s):
@@ -106,12 +113,88 @@ def lex(s):
     return out
 
 
+# ── how LQL reads a search clause (the LexCQL dialect reads it as LexFCS says) ──
+# fields whose value is a row of parts: = looks for one of them, as in running text
+TOKENISED = {"segmentation"}
+
+
+def anchored(rx):
+    """a pattern that has to match the whole value (the matcher finds a pattern anywhere)"""
+    depth, top_alt, k = 0, False, 0
+    while k < len(rx):      # an alternation outside parentheses needs a group around the whole
+        ch = rx[k]
+        if ch == "\\":
+            k += 1
+        elif ch == "[":
+            k = rx.find("]", k + 2) if rx.find("]", k + 2) >= 0 else len(rx)
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "|" and depth == 0:
+            top_alt = True
+        k += 1
+    return f"^({rx})$" if top_alt else f"^{rx}$"
+
+
+def literal(term):
+    """every character of term as itself, in the matcher's escaping"""
+    return re.sub(r"([*?\\])", r"\\\1", re.sub(r'\\([*?"\\])', r"\1", term))
+
+
+def native_clause(index, rel, mods, term, quoted, running):
+    """an LQL clause as the matcher's (relation, modifiers, term):
+         = word        the whole value, * and ? as wildcards, ignoring case
+         = "pattern"   a regular expression over the whole value, case as written
+         == / <>       exactly this string
+       In running text (definitions, examples, …) = looks for a word."""
+    if rel in ("==", "<>"):
+        return rel, mods, term if mods.get("regexp") else literal(term)
+    if rel != "=" or mods.get("regexp"):
+        return rel, mods, term
+    if not quoted:
+        if running:
+            return "=", mods, term
+        return "==", dict({} if mods.get("respectcase") else {"ignorecase": True}, **mods), term
+    try:
+        re.compile(term)
+    except re.error as e:
+        raise QueryError(f'"{term}" in quotes is a regular expression, and not a valid one ({e}). '
+                         f"For wildcards leave the quotes out; for the exact string use ==")
+    mods = dict(mods, regexp=True)
+    if not running:
+        return "==", mods, anchored(term)
+    if not mods.get("ignorecase"):
+        mods["respectcase"] = True
+    if re.search(r"\s", term):     # several words: a pattern over the text, from word to word
+        return "==", mods, rf"(?<!\w)(?:{term})(?!\w)"
+    return "=", mods, anchored(term)
+
+
 # ── parser ─────────────────────────────────────────────────────────────
 class Parser:
-    RELS = {"=", "==", "<>", "<", ">", "<=", ">="}
+    RELS = {"=", "==", "!=", "<>", "<", ">", "<=", ">="}
 
-    def __init__(self, toks, part_names):
-        self.t, self.i, self.part_names = toks, 0, part_names
+    def __init__(self, toks, part_names, running=None):
+        """running: for LQL, a function saying whether a field is running text; None reads LexCQL"""
+        self.t, self.i, self.part_names, self.running = toks, 0, part_names, running
+        self.raw = False        # keep clauses as written, with whether the term was quoted (--parse)
+
+    def leaf(self, index, rel, mods, term, quoted):
+        if self.raw:
+            return ("SEARCH", index, rel, mods, term, quoted)
+        if self.running:
+            rel, mods, term = native_clause(index, rel, mods, term, quoted, self.running(index))
+        return ("SEARCH", index, rel, mods, term)
+
+    def flags(self, mods):
+        """CQP's %c (ignore case) and %d (ignore accents) after a quoted term"""
+        while self.running and self.peek()[0] == "word" and re.fullmatch(r"%[cd]+", self.peek()[1]):
+            f = self.take()[1]
+            if "c" in f:
+                mods["ignorecase"] = True
+            if "d" in f:
+                mods["ignoreaccents"] = True
 
     def peek(self, k=0):
         return self.t[self.i + k] if self.i + k < len(self.t) else (None, None)
@@ -161,12 +244,18 @@ class Parser:
             e = self.expr()
             self.expect(")")
             return e
-        if typ == "word" and v.upper() == "NOT" and self.is_part(1):
+        if typ == "word" and v.upper() == "NOT" and self.negates():
             self.take()
-            return ("NOTPART", self.part())
+            return ("NOTPART", self.clause())      # not that: a part, a clause, or ( … )
         if self.is_part():
             return self.part()
         return self.search()
+
+    def negates(self):
+        """is the NOT here followed by something to negate (else it is the English word not)"""
+        typ, v = self.peek(1)
+        return not (typ is None or (typ == "sym" and v in (")", "]", ";"))
+                    or (typ == "word" and v.upper() in ("AND", "OR")))
 
     def part(self):
         name = self.take()[1]
@@ -180,13 +269,59 @@ class Parser:
         link = low[1:] if back else low
         if link in self.part_names:
             return ("LINK", link, back, inner)
+        alts = tuple(link.split("|"))     # derived-from|variant-of[ … ]: either link
+        if len(alts) > 1 and all(a in self.part_names for a in alts):
+            return ("LINK", alts, back, inner)
         known = sorted(KINDS | set(KIND_ALIAS) | self.part_names | {"entry"})
         hint = difflib.get_close_matches(link, known, 3)
         raise QueryError(f"unknown part or link {name!r}" + (f"; did you mean {', '.join(hint)}?" if hint else
                                                               f"; known: {', '.join(known)}"))
 
+    def bare_bracket(self):
+        """a bracket without a part name: a CQP token ([lemma="dát"]). Say what to write instead."""
+        toks, depth = [], 1
+        while self.i < len(self.t):
+            k, v = self.take()
+            if (k, v) == ("sym", "["):
+                depth += 1
+            elif (k, v) == ("sym", "]"):
+                depth -= 1
+                if depth == 0:
+                    break
+            if k == "word":     # CQP's & and | stick to the words around them
+                toks += [("op", x) if x in "&|" else ("word", x) for x in re.split(r"([&|])", v) if x]
+            else:
+                toks.append((k, v))
+        out, j = [], 0
+        while j + 2 < len(toks) and toks[j][0] == "word":
+            field = toks[j][1]
+            neg = toks[j + 1] == ("sym", "!=")
+            if toks[j + 1] not in (("sym", "="), ("sym", "=="), ("sym", "!=")) or toks[j + 2][0] not in ("word", "term"):
+                out = []
+                break
+            val = toks[j + 2][1]
+            quoted = toks[j + 2][0] == "term"
+            if re.search(r"[.*+?()\[\]{}|^$\\]", val) and toks[j + 1] != ("sym", "=="):
+                out.append(f'{field} {"!=" if neg else "="} "{val}"')
+            else:
+                q = val if re.fullmatch(r"[^\s()\[\];/=<>\"]+", val) else '"' + val.replace('"', '\\"') + '"'
+                out.append(f"{field} {'!=' if neg else '=' if quoted else '=='} {q}")
+            j += 3
+            if j < len(toks) and toks[j][0] == "op":
+                out.append("AND" if toks[j][1] == "&" else "OR")
+                j += 1
+            elif j < len(toks):
+                out = []
+                break
+        hint = " ".join(out) if out and out[-1] not in ("AND", "OR") and j >= len(toks) else "lemma = WORD"
+        raise QueryError(f"[ … ] needs a part or link name before it: sense[ … ], form[ … ], derived-from[ … ]. "
+                         f"(There are no token brackets: the conditions stand on their own, joined by AND.) "
+                         f"Did you mean: {hint}")
+
     def search(self):
         typ, v = self.take()
+        if (typ, v) == ("sym", "["):
+            self.bare_bracket()
         if typ not in ("word", "term"):
             raise QueryError(f"expected a search term, found {v!r}")
         nt, nv = self.peek()
@@ -194,7 +329,10 @@ class Parser:
         if typ == "word" and ((nt == "sym" and nv in self.RELS) or (nt == "word" and nv.lower() == "is")):
             index = v
             rel = self.take()[1].lower()
-            if rel == "=" and self.peek() == ("sym", "="):   # tolerate "= =" spacing
+            negated = rel == "!="
+            if negated:
+                rel = "="
+            if rel == "=" and not negated and self.peek() == ("sym", "="):   # tolerate "= =" spacing
                 self.take()
                 rel = "=="
             mods = {}
@@ -211,10 +349,19 @@ class Parser:
             tt, term = self.take()
             if tt not in ("word", "term"):
                 raise QueryError(f"expected a search term after {index} {rel}, found {term!r}")
-            if rel in ("<", ">", "<=", ">="):
-                raise QueryError(f"relation {rel} is not supported (LexCQL: =, ==, <>, is)", "relation")
-            return ("SEARCH", index, rel, mods, term)
-        return ("SEARCH", "lemma", "=", {}, v)
+            if tt == "term":
+                self.flags(mods)
+            if rel in NUMREL:
+                if not NUMBER.fullmatch(term):
+                    raise QueryError(f"{index} {rel} needs a number, found {term!r}", "relation")
+                if mods:
+                    raise QueryError(f"modifiers do not apply to {rel} (a numeric comparison)", "relation")
+            node = self.leaf(index, rel, mods, term, tt == "term")
+            return ("NOTPART", node) if negated else node     # != is NOT … =
+        mods = {}
+        if typ == "term":
+            self.flags(mods)
+        return self.leaf("lemma", "=", mods, v, typ == "term")
 
 
 # ── compiler ───────────────────────────────────────────────────────────
@@ -257,6 +404,8 @@ class Meta:
         # resource-level props (header resource.props): what holds for every entry of a resource, stated once
         # (a resource that is one language: lang, glottocode, family, lineage). field -> rid -> [values]
         self.res = {}
+        # `resource` is a field too: the name of the resource an entry is in (unless a lexicon has its own)
+        names = {rid: [name] for rid, name in db.execute("SELECT rid, name FROM resource")}
         for rid, h in db.execute("SELECT rid, header FROM resource"):
             import json
             hj = json.loads(h)
@@ -271,6 +420,8 @@ class Meta:
                 self.links.update(d.get("links", []))
                 if kind == "entry":
                     self.entry_props.update(p.lower() for p in d.get("props", []))
+        if "resource" not in self.props:
+            self.res.setdefault("resource", names)
 
 
 class Compiler:
@@ -287,6 +438,7 @@ class Compiler:
         self.params = {}
         self.n = 0
         self.estimating = False   # estimates use only indexed columns: an upper bound, no table reads
+        self.outer = []           # entries matched by enclosing link clauses (pred mode): a linked entry differs from them
 
     def p(self, v):
         key = f"p{len(self.params)}"
@@ -336,12 +488,17 @@ class Compiler:
 
     # ── value and text matching (v = val alias, x = text alias) ──
     def val_match(self, v, rel, mods, term, correlated):
+        if rel in NUMREL:
+            # values are stored as text: compare those that are a number, as numbers
+            return (f"{v}.value GLOB '*[0-9]*' AND {v}.value NOT GLOB '*[^0-9.eE+-]*'"
+                    f" AND CAST({v}.value AS REAL) {rel} {self.p(float(term))}")
         icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
         iacc = bool(mods.get("ignoreaccents")) and not mods.get("respectaccents")
         if mods.get("regexp"):
             col = f"coalesce({v}.fold, {v}.norm)" if iacc else (f"{v}.norm" if icase else f"{v}.value")
             fn = "tokre" if rel == "=" else "re"
-            return f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {col})"
+            return self.regex_prefilter(col, term, icase, iacc, rel == "==" and not iacc and f"{v}.norm") \
+                + f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {col})"
         if rel == "is":
             local = term
             for pre in UD_PREFIXES:
@@ -386,14 +543,30 @@ class Compiler:
             conds.append(f"instr({v}.value, {self.p(lit)}) > 0")
         return " AND ".join(conds)
 
+    def regex_prefilter(self, col, term, icase, iacc, indexed):
+        """conditions SQLite checks before the Python regex: a literal the pattern must contain (instr), and for
+        `^abc…` on an indexed column a prefix range. A regex the parser cannot read gets no prefilter."""
+        lit, prefix = regex_literals(term)
+        f = fold if iacc else (norm if icase else (lambda x: x))
+        out = ""
+        if lit and len(lit) >= 2:
+            out += f"instr({col}, {self.p(f(lit))}) > 0 AND "
+        if prefix and indexed and not self.estimating:
+            pv = norm(prefix)
+            out += f"{indexed} >= {self.p(pv)} AND {indexed} < {self.p(pv + chr(0x10FFFF))} AND "
+        return out
+
     def text_match(self, x, rel, mods, term):
         icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
         iacc = bool(mods.get("ignoreaccents")) and not mods.get("respectaccents")
         if rel == "is":
             raise QueryError("relation 'is' does not apply to text fields", "relation")
+        if rel in NUMREL:
+            return "0"   # texts are not numbers
         if mods.get("regexp"):
             fn = "tokre" if rel == "=" else "re"
-            return f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {x}.value)"
+            pre = self.regex_prefilter(f"lower({x}.value)" if icase else f"{x}.value", term, icase, False, None)
+            return pre + f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {x}.value)"
         pat, wild, lit = unescape(term)
         if rel == "<>":
             return f"{x}.value <> {self.p(lit)}"
@@ -434,7 +607,9 @@ class Compiler:
         """resources whose header prop `name` matches: the same relations as for values (val_match)"""
         icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
         iacc = bool(mods.get("ignoreaccents")) and not mods.get("respectaccents")
-        if mods.get("regexp"):
+        if rel in NUMREL:
+            ok = lambda v: bool(NUMBER.fullmatch(str(v))) and eval(f"{float(v)!r} {rel} {float(term)!r}")  # noqa: E731
+        elif mods.get("regexp"):
             rx = re.compile(term, re.I if icase else 0)
             ok = (lambda v: any(rx.search(t) for t in re.findall(r"\w+", v))) if rel == "=" else (lambda v: bool(rx.search(v)))
         elif rel == "is":
@@ -499,8 +674,12 @@ class Compiler:
             return self.est(node[2], node[1], cap)
         if op == "LINK":
             return self.est(node[3], "entry", cap)
+        if op == "GROUP":
+            return min(self.est(n, level, cap) for n in node[1])
+        if op == "ALL":
+            return INF
         _, index, rel, mods, term = node
-        if mods.get("regexp") or rel == "<>" or term.startswith(("*", "?")):
+        if mods.get("regexp") or rel == "<>" or rel in NUMREL or term.startswith(("*", "?")):
             return INF
         total = 0
         sub = Compiler(self.db, self.meta)
@@ -520,12 +699,15 @@ class Compiler:
         return total
 
     # ── set mode ──
-    def gen(self, node, level):
+    def gen(self, node, level, plain=False):
+        """plain: a LINK's own set, without the check that nested links differ (candidates for that check)"""
         op = node[0]
         if op == "OR":
             return f"SELECT id FROM ({self.gen(node[1], level)}) UNION SELECT id FROM ({self.gen(node[2], level)})"
         if op in ("AND", "NOT"):
-            conj = self.conjuncts(node)
+            conj = self.grouped(self.conjuncts(node))
+            if len(conj) == 1 and not conj[0][0]:
+                return self.gen(conj[0][1], level)
             drivable = [(self.est(n, level), i) for i, (neg, n) in enumerate(conj) if not neg]
             if not drivable:
                 raise QueryError("a query needs at least one positive condition", "unsupported")
@@ -548,7 +730,19 @@ class Compiler:
             return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.uid IN ({driver})" + "".join(" AND " + r for r in rest)
         if op == "NOTPART":
             c = self.alias("c")
-            return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level)} AND NOT ({self.pred(node[1], level, c)})"
+            if level == "entry" and node[1][0] == "SEARCH":     # all entries but the matches, found once from the index
+                return (f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = 'entry'"
+                        f" AND {c}.uid NOT IN ({self.gen(node[1], level)})")
+            return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level if level != ENTRY_OWN else 'entry')} AND NOT ({self.pred(node[1], level, c)})"
+        if op == "ALL":     # every unit of the level (a front end's "any lexeme"; LQL itself has no such clause)
+            c = self.alias("c")
+            return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level if level != ENTRY_OWN else 'entry')}"
+        if op == "GROUP" or (op == "LINK" and not plain and _at_entry(level) and self.has_link(node[3])):
+            # clauses that must match different entries (or units): candidates from the narrowest, then the joint check
+            first = min(node[1], key=lambda n: self.est(n, level)) if op == "GROUP" else node
+            c = self.alias("c")
+            return (f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.uid IN ({self.gen(first, level, plain=True)})"
+                    f" AND ({self.pred(node, level, c)})")
         if op == "PART":
             _, kind, inner = node
             if kind == "entry":
@@ -570,14 +764,15 @@ class Compiler:
             _, link, back, inner = node
             s = self.gen(inner, "entry")
             la, sa, ta = self.alias("l"), self.alias("s"), self.alias("t")
+            # a link to the entry itself matches nothing: what a link clause names is another entry
             if back:
                 frm = f"link {la} JOIN unit {sa} ON {sa}.uid = {la}.uid JOIN unit {ta} ON {ta}.uid = {la}.target"
-                where = f"{la}.type = {self.p(link)} AND {sa}.eid IN ({s})"
+                where = f"{self.link_type(la, link)} AND {sa}.eid IN ({s}) AND {sa}.eid <> {ta}.eid"
                 anchor = ta
             else:
                 # the target may be a unit inside an entry (a sense): test its entry
                 frm = f"link {la} JOIN unit {sa} ON {sa}.uid = {la}.uid JOIN unit {ta} ON {ta}.uid = {la}.target"
-                where = f"{la}.type = {self.p(link)} AND {ta}.eid IN ({s})"
+                where = f"{self.link_type(la, link)} AND {ta}.eid IN ({s}) AND {sa}.eid <> {ta}.eid"
                 anchor = sa
             if _at_entry(level):
                 return f"SELECT {anchor}.eid AS id FROM {frm} WHERE {where}"
@@ -585,6 +780,48 @@ class Compiler:
             return (f"SELECT {p}.uid AS id FROM {frm} JOIN unit {p} ON {p}.uid BETWEEN {anchor}.eid AND {anchor}.uid"
                     f" AND {p}.last >= {anchor}.uid WHERE {where} AND {p}.kind = {self.p(level)}")
         return self.gen_leaf(node, level)
+
+    def link_type(self, la, link):
+        """a link clause names one link type; a front end (DCQL: a parent is derived-from or variant-of) may name several"""
+        if isinstance(link, (list, tuple)):
+            return f"{la}.type IN ({', '.join(self.p(x) for x in link)})"
+        return f"{la}.type = {self.p(link)}"
+
+    @staticmethod
+    def slot(node):
+        """what a clause names besides the unit it is on: a linked entry (link type, direction) or a part (kind)"""
+        if node[0] == "LINK":
+            return ("LINK", node[1], node[2])
+        if node[0] == "PART" and node[1] != "entry":
+            return ("PART", node[1])
+        return None
+
+    def grouped(self, conj):
+        """positive conjuncts that name the same kind of thing (two derived-from[ … ], two sense[ … ]) must match
+        different entries or units: they become one GROUP node, checked together"""
+        out, groups = [], {}
+        for neg, n in conj:
+            k = None if neg else self.slot(n)
+            if k is None:
+                out.append((neg, n))
+            elif k in groups:
+                groups[k][1].append(n)
+            else:
+                groups[k] = ("GROUP", [n])
+                out.append((False, groups[k]))
+        return [(neg, n[1][0] if n[0] == "GROUP" and len(n[1]) == 1 else n) for neg, n in out]
+
+    def has_link(self, node):
+        op = node[0]
+        if op == "LINK":
+            return True
+        if op in ("AND", "OR", "NOT"):
+            return self.has_link(node[1]) or self.has_link(node[2])
+        if op in ("PART", "NOTPART"):
+            return self.has_link(node[-1])
+        if op == "GROUP":
+            return any(self.has_link(n) for n in node[1])
+        return False
 
     def conjuncts(self, node, neg=False):
         """flatten an AND/NOT chain into [(negated, node)]"""
@@ -645,12 +882,49 @@ class Compiler:
         return " UNION ".join(f"SELECT id FROM ({s})" for s in sels)
 
     # ── predicate mode ──
+    def pred_slots(self, nodes, level, c):
+        """link and part clauses checked together: each names a different entry (links) or unit (parts), and a
+        linked entry is neither the entry the clause is on nor one an enclosing link clause matched"""
+        frm, conds, mine = [], [], []
+        here = f"{c}.eid"
+        for node in nodes:
+            if node[0] == "PART":
+                d = self.alias("d")
+                frm.append(f"unit {d}")
+                conds.append(f"{d}.uid > {c}.uid AND {d}.uid <= {c}.last AND {d}.kind = {self.p(node[1])}"
+                             f" AND ({self.pred(node[2], node[1], d)})")
+                mine.append(f"{d}.uid")
+                continue
+            _, link, back, inner = node
+            la, ea, xa = self.alias("l"), self.alias("e"), self.alias("s" if back else "t")
+            if back:
+                frm.append(f"link {la} JOIN unit {xa} ON {xa}.uid = {la}.uid JOIN unit {ea} ON {ea}.uid = {xa}.eid")
+                cond = f"{la}.target BETWEEN {c}.uid AND {c}.last"
+            else:
+                frm.append(f"link {la} JOIN unit {xa} ON {xa}.uid = {la}.target JOIN unit {ea} ON {ea}.uid = {xa}.eid")
+                cond = f"{la}.uid BETWEEN {c}.uid AND {c}.last"
+            cond += f" AND {self.link_type(la, link)} AND {ea}.uid NOT IN ({', '.join(self.outer + [here])})"
+            self.outer += [here, f"{ea}.uid"]
+            try:
+                cond += f" AND ({self.pred(inner, 'entry', ea)})"
+            finally:
+                del self.outer[-2:]
+            conds.append(cond)
+            mine.append(f"{ea}.uid")
+        conds += [f"{a} <> {b}" for i, a in enumerate(mine) for b in mine[i + 1:]]
+        return f"EXISTS (SELECT 1 FROM {', '.join(frm)} WHERE {' AND '.join(conds)})"
+
     def pred(self, node, level, c):
         op = node[0]
-        if op in ("AND", "OR"):
+        if op in ("AND", "NOT"):
+            conj = self.grouped(self.conjuncts(node))
+            return " AND ".join(("NOT " if neg else "") + f"({self.pred(n, level, c)})" for neg, n in conj)
+        if op == "OR":
             return f"({self.pred(node[1], level, c)}) {op} ({self.pred(node[2], level, c)})"
-        if op == "NOT":
-            return f"({self.pred(node[1], level, c)}) AND NOT ({self.pred(node[2], level, c)})"
+        if op == "ALL":
+            return "1"
+        if op in ("LINK", "GROUP"):
+            return self.pred_slots(node[1] if op == "GROUP" else [node], level, c)
         if op == "NOTPART":
             return f"NOT ({self.pred(node[1], level, c)})"
         if op == "PART":
@@ -662,19 +936,6 @@ class Compiler:
             d = self.alias("d")
             return (f"EXISTS (SELECT 1 FROM unit {d} WHERE {d}.uid > {c}.uid AND {d}.uid <= {c}.last"
                     f" AND {d}.kind = {self.p(kind)} AND ({self.pred(inner, kind, d)}))")
-        if op == "LINK":
-            _, link, back, inner = node
-            la, ea = self.alias("l"), self.alias("e")
-            if back:
-                sa = self.alias("s")
-                return (f"EXISTS (SELECT 1 FROM link {la} JOIN unit {sa} ON {sa}.uid = {la}.uid"
-                        f" JOIN unit {ea} ON {ea}.uid = {sa}.eid"
-                        f" WHERE {la}.target BETWEEN {c}.uid AND {c}.last AND {la}.type = {self.p(link)}"
-                        f" AND ({self.pred(inner, 'entry', ea)}))")
-            ta = self.alias("t")
-            return (f"EXISTS (SELECT 1 FROM link {la} JOIN unit {ta} ON {ta}.uid = {la}.target JOIN unit {ea} ON {ea}.uid = {ta}.eid"
-                    f" WHERE {la}.uid BETWEEN {c}.uid AND {c}.last AND {la}.type = {self.p(link)}"
-                    f" AND ({self.pred(inner, 'entry', ea)}))")
         _, index, rel, mods, term = node
         ors = []
         for kind_src, name, kind in self.resolve(index):
@@ -711,6 +972,41 @@ class Compiler:
         return " OR ".join(ors)
 
 
+def regex_literals(pattern):
+    """(longest literal every match contains, literal the match starts with after ^) of a regular expression;
+    None where there is none or the pattern has inline flags, alternation at the top, or does not parse"""
+    try:
+        import re._parser as sp   # Python 3.11+
+    except ImportError:
+        import sre_parse as sp
+    from re._constants import LITERAL, AT, AT_BEGINNING, MAX_REPEAT, MIN_REPEAT
+    if "(?" in pattern:
+        return None, None
+    try:
+        seq = list(sp.parse(pattern))
+    except Exception:
+        return None, None
+    runs, cur, prefix, at_start = [], "", None, False
+    for i, (op, av) in enumerate(seq):
+        if op == LITERAL:
+            cur += chr(av)
+            continue
+        if op in (MAX_REPEAT, MIN_REPEAT) and av[0] >= 1 and len(av[2]) == 1 and av[2][0][0] == LITERAL:
+            cur += chr(av[2][0][1])   # x+ : at least one x, then the run ends
+        if i == 0 and op == AT and av == AT_BEGINNING:
+            at_start = True
+            continue
+        if at_start and prefix is None:
+            prefix = cur
+        runs.append(cur)
+        cur = ""
+    if at_start and prefix is None:
+        prefix = cur
+    runs.append(cur)
+    lit = max(runs, key=len)
+    return lit or None, prefix or None
+
+
 def _re(arg, value):
     if value is None:
         return 0
@@ -737,28 +1033,95 @@ def connect(path):
 _META = {}
 
 
-def run(db, query, limit=20, show_sql=False, offset=0, resources=None):
+def _front_end(name):
+    """a query-language front end next to this file (dcql.py)"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    return importlib.import_module(name)
+
+
+def read_query(meta, query, ql="lql", raw=False):
+    """the query tree and command of a query in LQL or in a front-end language (dcql: DeriSearch's DCQL, dcql.py)"""
+    if ql == "dcql":
+        dcql = _front_end("dcql")
+        return dcql.parse(query, lambda f: f in meta.props, lambda x: x in meta.links), None
+    if ql == "lexcql":
+        tree, cmd = Parser(lex(query), meta.links).query()
+        if cmd or _extended(tree):
+            raise QueryError("parts, links and commands (; count by …) are LQL, not LexCQL", "unsupported")
+        return tree, None
+    if ql != "lql":
+        raise QueryError(f"unknown query language {ql!r} (known: lql, lexcql, dcql)")
+
+    def running(index):
+        low = index.lower().removeprefix("lex.")
+        if low in TOKENISED:
+            return True
+        try:
+            return any(src[0] == "text" for src in compiler.resolve(index))
+        except QueryError:      # an unknown field: the compiler says so
+            return False
+    compiler = Compiler(None, meta)
+    parser = Parser(lex(query), meta.links, running)
+    parser.raw = raw
+    return parser.query()
+
+
+def _extended(node):
+    """does the tree use what LexCQL does not have"""
+    if node[0] in ("PART", "NOTPART", "LINK"):
+        return True
+    return node[0] != "SEARCH" and any(_extended(n) for n in node[1:])
+
+
+def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql"):
     meta = _META.setdefault(id(db), Meta(db))
     c = Compiler(db, meta)
-    tree, cmd = Parser(lex(query), meta.links).query()
+    tree, cmd = read_query(meta, query, ql)
     t0 = time.time()
+    # a bare * is every entry (as [] in CQL): nothing is looked up, and counts are read straight from the indexes
+    everything = ql == "lql" and query.split(";", 1)[0].strip() == "*"
+    if everything:
+        tree = ["ALL"]
     s = c.gen(tree, "entry")
     params = c.params
     if show_sql:
         print(s, params, file=sys.stderr)
     if cmd:
         words = [w.lower() for w in cmd]
+        by = [f for f in re.split(r"[\s,]+", " ".join(words[2:])) if f] if words[:2] == ["count", "by"] else []
+        if len(by) == 2:
+            keys = []
+            for f in by:
+                if f == "resource" or (f in meta.res and f not in meta.props):
+                    keys.append(f)
+                    continue
+                src = c.resolve(f)
+                if src[0][0] != "prop" or src[0][2] or src[0][1] is None:
+                    raise QueryError(f"count by needs a property field, not {f!r}")
+                keys.append(src[0][1])
+            res = _front_end("countby").pairs(db, meta, keys, None if everything else s, {} if everything else params)
+            total = db.execute("SELECT count(*) FROM unit WHERE kind = 'entry'" if everything else
+                               f"SELECT count(DISTINCT id) FROM ({s})", {} if everything else params).fetchone()[0]
+            return dict(res, count_by=", ".join(by), fields=by, total=total, seconds=time.time() - t0)
+        if len(by) > 2:
+            raise QueryError("count by takes one or two fields", "unsupported")
+        if len(by) == 1:
+            words = ["count", "by", by[0]]
         if len(words) == 3 and words[:2] == ["count", "by"]:
             field = words[2]
             if field == "resource":
+                where, p = ("e.kind = 'entry'", {}) if everything else (f"e.uid IN ({s})", params)
                 rows = db.execute(f"SELECT r.name, count(*) FROM unit e JOIN resource r ON r.rid = e.rid"
-                                  f" WHERE e.uid IN ({s}) GROUP BY r.name ORDER BY 2 DESC", params).fetchall()
+                                  f" WHERE {where} GROUP BY r.name ORDER BY 2 DESC", p).fetchall()
             elif field in meta.res and field not in meta.props:
                 vals = meta.res[field]
                 if any(len(v) > 1 for v in vals.values()):
                     raise QueryError(f"count by {field}: {field} is a list (each entry belongs to several of its values,"
                                      f" so the counts would overlap); count by a field with one value per resource", "unsupported")
-                per = db.execute(f"SELECT e.rid, count(*) FROM unit e WHERE e.uid IN ({s}) GROUP BY e.rid", params).fetchall()
+                where, p = ("e.kind = 'entry'", {}) if everything else (f"e.uid IN ({s})", params)
+                per = db.execute(f"SELECT e.rid, count(*) FROM unit e WHERE {where} GROUP BY e.rid", p).fetchall()
                 agg = Counter()
                 for rid, k in per:
                     agg[vals.get(rid, ["(none)"])[0]] += k
@@ -771,24 +1134,44 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None):
                 # Everything is read from the covering index val_norm (field, norm, eid, uid, kind, last):
                 # grouped by norm, and one display value per group fetched afterwards
                 f = src[0][1]
-                groups = db.execute(f"WITH s(id) AS MATERIALIZED ({s}),"
-                                    f" own(eid) AS MATERIALIZED (SELECT eid FROM val INDEXED BY val_norm"
-                                    f" WHERE field = :countfield AND kind = 'entry' AND eid IN s)"
-                                    f" SELECT v.norm, count(DISTINCT v.eid) FROM val v INDEXED BY val_norm"
-                                    f" WHERE v.field = :countfield AND v.eid IN s"
-                                    f" AND (v.kind = 'entry' OR v.eid NOT IN own)"
-                                    f" GROUP BY v.norm ORDER BY 2 DESC LIMIT 50",
-                                    {**params, "countfield": f}).fetchall()
+                if everything:
+                    groups = db.execute("WITH own(eid) AS MATERIALIZED (SELECT eid FROM val INDEXED BY val_norm"
+                                        " WHERE field = :countfield AND kind = 'entry')"
+                                        " SELECT v.norm, count(DISTINCT v.eid) FROM val v INDEXED BY val_norm"
+                                        " WHERE v.field = :countfield AND (v.kind = 'entry' OR v.eid NOT IN own)"
+                                        " GROUP BY v.norm ORDER BY 2 DESC LIMIT 50", {"countfield": f}).fetchall()
+                else:
+                    groups = db.execute(f"WITH s(id) AS MATERIALIZED ({s}),"
+                                        f" own(eid) AS MATERIALIZED (SELECT eid FROM val INDEXED BY val_norm"
+                                        f" WHERE field = :countfield AND kind = 'entry' AND eid IN s)"
+                                        f" SELECT v.norm, count(DISTINCT v.eid) FROM val v INDEXED BY val_norm"
+                                        f" WHERE v.field = :countfield AND v.eid IN s"
+                                        f" AND (v.kind = 'entry' OR v.eid NOT IN own)"
+                                        f" GROUP BY v.norm ORDER BY 2 DESC LIMIT 50",
+                                        {**params, "countfield": f}).fetchall()
                 rows = [(db.execute("SELECT value FROM val INDEXED BY val_norm WHERE field = ? AND norm = ?"
                                     " LIMIT 1", (f, n)).fetchone()[0], k) for n, k in groups]
-            return {"count_by": field, "rows": [list(r) for r in rows], "seconds": time.time() - t0}
-        raise QueryError(f"unknown command {' '.join(cmd)!r} (known: count by FIELD|resource)")
+            # the entries counted, each once: not the sum of the rows (an entry may have several values, or none)
+            total = db.execute("SELECT count(*) FROM unit WHERE kind = 'entry'" if everything else
+                               f"SELECT count(DISTINCT id) FROM ({s})", {} if everything else params).fetchone()[0]
+            return {"count_by": field, "rows": [list(r) for r in rows], "total": total, "seconds": time.time() - t0}
+        raise QueryError(f"unknown command {' '.join(cmd)!r} (known: count by FIELD[, FIELD])")
     if resources:    # only entries of these resources (names)
         rids = [r[0] for r in db.execute(f"SELECT rid FROM resource WHERE name IN ({','.join('?' * len(resources))})", list(resources))]
         s = f"SELECT id FROM ({s}) WHERE id IN (SELECT uid FROM unit WHERE kind = 'entry' AND rid IN ({','.join(str(r) for r in rids) or 'NULL'}))"
-    ids = [r[0] for r in db.execute(f"SELECT DISTINCT id FROM ({s}) ORDER BY id", params)]
-    rows = [entry_row(db, uid) for uid in ids[int(offset):int(offset) + int(limit)]]
-    return {"total": len(ids), "rows": rows, "seconds": time.time() - t0}
+    if everything and not resources:    # one page of entries and their number, not the list of all of them
+        total = db.execute("SELECT count(*) FROM unit WHERE kind = 'entry'").fetchone()[0]
+        page = [r[0] for r in db.execute("SELECT uid FROM unit WHERE kind = 'entry' ORDER BY uid LIMIT ? OFFSET ?",
+                                         (int(limit), int(offset)))]
+    else:
+        ids = [r[0] for r in db.execute(f"SELECT DISTINCT id FROM ({s}) ORDER BY id", params)]
+        total, page = len(ids), ids[int(offset):int(offset) + int(limit)]
+    rows = [entry_row(db, uid) for uid in page]
+    out = {"total": total, "rows": rows, "seconds": time.time() - t0}
+    if ql == "dcql":
+        dcql = _front_end("dcql")
+        out["lql"] = dcql.to_lql(tree)
+    return out
 
 
 _HW_FIELDS = {}
@@ -1135,13 +1518,17 @@ def letters(db, resource=None, path=None, lang=None):
     return {"letters": [[c, n] for c, n, _ in rows]}
 
 
-def parse(db, query):
+def parse(db, query, ql="lql"):
     """the structure of a query, for a query builder that reads typed queries back: the parser's tree as JSON
     (["AND"|"OR", a, b], ["NOT", a, b] = a AND NOT b, ["NOTPART", x], ["PART", kind, x], ["LINK", name, back, x],
-    ["SEARCH", field, relation, {modifiers}, term]) and the command after ";" (or null)"""
+    ["SEARCH", field, relation, {modifiers}, term, quoted], as written) and the command after ";" (or null)"""
     meta = _META.setdefault(id(db), Meta(db))
-    tree, cmd = Parser(lex(query), meta.links).query()
-    return {"tree": tree, "cmd": cmd}
+    tree, cmd = read_query(meta, query, ql, raw=True)
+    out = {"tree": tree, "cmd": cmd}
+    if ql == "dcql":
+        dcql = _front_end("dcql")
+        out["lql"] = dcql.to_lql(tree)
+    return out
 
 
 def suggest(db, field, prefix, kind=None, limit=12):
@@ -1336,7 +1723,7 @@ def main(argv):
             print(json.dumps(letters(db, opt("--resource", None), argv[0], opt("--lang", None)), ensure_ascii=False))
             return 0
         if argv[1] == "--parse":
-            print(json.dumps(parse(db, argv[2]), ensure_ascii=False))
+            print(json.dumps(parse(db, argv[2], opt("--ql", "lql")), ensure_ascii=False))
             return 0
         if argv[1] == "--suggest":
             print(json.dumps(suggest(db, argv[2], argv[3], opt("--kind", None), int(opt("--limit", 12))), ensure_ascii=False))
@@ -1353,7 +1740,7 @@ def main(argv):
             else:
                 print(json.dumps(schema(db), ensure_ascii=False))
             return 0
-        res = run(db, argv[1], int(opt("--limit", 20)), "--sql" in argv, int(opt("--offset", 0)))
+        res = run(db, argv[1], int(opt("--limit", 20)), "--sql" in argv, int(opt("--offset", 0)), ql=opt("--ql", "lql"))
     except QueryError as e:
         if as_json:
             print(json.dumps({"error": str(e)}, ensure_ascii=False))

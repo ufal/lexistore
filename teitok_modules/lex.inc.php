@@ -17,6 +17,35 @@ function lx_lexq () {
 	return is_file(__DIR__ . '/lexq.py') ? __DIR__ . '/lexq.py' : lx_home() . "/proto/lexq.py";
 }
 
+// the export program (proto/lexexport.py), next to lexq.py wherever that is
+function lx_lexexport () { return dirname(lx_lexq()) . '/lexexport.py'; }
+// what the author allows to be exported, for a resource: the resource's own settings, else its collection's, else the store's
+// (lexadmin: Export). Nothing is exported until the author allows it.
+// is format $fmt, judged $verdict, offered under settings $set? A format the author has ticked is offered when it fits at all
+// (yes or partly); with nothing ticked only those that fit completely (yes) are
+function lx_export_offers ( $set, $fmt, $verdict ) {
+	if ( in_array($fmt, $set['formats'], true) ) return in_array($verdict, array('yes', 'partly'), true);
+	return in_array('@yes', $set['formats'], true) && $verdict === 'yes';
+}
+function lx_export_settings ( $store, $resname, $info = array() ) {
+	$d = lx_display($store);
+	$cid = (string)($info['collection']['id'] ?? $info['parent'] ?? '');
+	// resource, then collection, then store: a level that is set decides allow; what it leaves out (uri_base, formats) comes from
+	// the next level out, so {"allow": false} alone is enough to switch one dictionary off
+	$levels = array($d['resources'][$resname]['export'] ?? null, $cid !== '' ? ($d['collections'][$cid]['export'] ?? null) : null, $d['export'] ?? null);
+	$out = array('allow' => false, 'uri_base' => '', 'formats' => array()); $set = false; $excluded = false;
+	foreach ( $levels as $e ) {
+		if ( !is_array($e) ) continue;
+		foreach ( (array)($e['exclude'] ?? array()) as $g ) if ( is_string($g) && fnmatch($g, $resname) ) $excluded = true;   // "exclude": ["uder-1.1/*Etym*"]
+		if ( !$set ) { $out['allow'] = !empty($e['allow']); $set = true; };
+		if ( $out['uri_base'] === '' && trim((string)($e['uri_base'] ?? '')) !== '' ) $out['uri_base'] = trim((string)$e['uri_base']);
+		if ( !$out['formats'] && !empty($e['formats']) ) $out['formats'] = array_values(array_filter((array)$e['formats'], 'is_string'));
+	};
+	if ( $excluded ) $out['allow'] = false;
+	if ( !$out['formats'] ) $out['formats'] = array('@yes');   // nothing chosen: the formats that fit completely
+	return $out;
+}
+
 // the pages' URLs; entry links in the article view go to lexentry
 function lx_url ( $params, $action = 'lexsearch' ) { return "index.php?action=$action&" . http_build_query($params); }
 function lx_entry_url ( $skey, $uid, $back = array() ) { return lx_url(array_merge(array('store' => $skey, 'uid' => $uid), $back), 'lexentry'); }
@@ -137,17 +166,18 @@ function lx_examples ( $skey ) {
 		foreach ( array('lex-example.txt', 'lex-example.generated.txt') as $name ) {
 			$f = rtrim($dir, '/') . "/Resources/$name";
 			if ( !is_file($f) || !is_readable($f) ) continue;
-			$title = ''; $note = ''; $only = array(); $lines = array();
-			$flush = function () use ( &$out, &$seen, &$title, &$note, &$only, &$lines, $skey ) {
+			$title = ''; $note = ''; $only = array(); $lines = array(); $ql = 'lql';
+			$flush = function () use ( &$out, &$seen, &$title, &$note, &$only, &$lines, &$ql, $skey ) {
 				$q = trim(implode("\n", $lines));
-				if ( $title !== '' && $q !== '' && !isset($seen[$q]) && ( !$only || in_array($skey, $only, true) ) ) { $out[] = array($title, $q, $note); $seen[$q] = 1; }
-				$title = ''; $note = ''; $only = array(); $lines = array();
+				if ( $title !== '' && $q !== '' && !isset($seen["$ql:$q"]) && ( !$only || in_array($skey, $only, true) ) ) { $out[] = array($title, $q, $note, $ql); $seen["$ql:$q"] = 1; }
+				$title = ''; $note = ''; $only = array(); $lines = array(); $ql = 'lql';
 			};
 			foreach ( preg_split('/\r\n|\r|\n/', (string)file_get_contents($f)) as $line ) {
 				if ( trim($line) === '' ) { $flush(); continue; }
 				if ( substr($line, 0, 2) === '##' ) {
 					if ( preg_match('/^##\s*note:\s*(.+?)\s*$/', $line, $m) ) $note = $m[1];
 					if ( preg_match('/^##\s*lexicon:\s*(.+?)\s*$/', $line, $m) ) $only = preg_split('/\s*,\s*/', $m[1]);
+					if ( preg_match('/^##\s*language:\s*(lql|lexcql|dcql)\s*$/i', $line, $m) ) $ql = strtolower($m[1]);    // the query language (lexq --ql)
 					continue;
 				};
 				if ( $line[0] === '#' ) { $flush(); $title = trim(substr($line, 1)); continue; }
@@ -216,7 +246,9 @@ function lx_resnames ( $infos ) {
 function lx_langname ( $code ) {
 	$code = (string)$code; if ( $code === '' ) return '';
 	if ( class_exists('Locale') ) { $n = Locale::getDisplayLanguage($code, 'en'); if ( $n && $n !== $code ) return $n; };
-	return $code;
+	// codes ICU has no name for (macrolanguages in our stores)
+	$more = array('hbs' => 'Serbo-Croatian');
+	return $more[$code] ?? $code;
 }
 // the line under an entry: the name, and what `show` asks for, in that order
 // (the name links to the dictionary's page in the Lexicons tab)
@@ -256,8 +288,8 @@ function lx_store_key ( $stores ) {
 }
 
 // run lexq.py with ARGS (after the store path); returns the decoded JSON, or array('error' => …)
-function lx_run ( $store, $args, $timeout = 120 ) {
-	$cmd = array_merge(array(lx_python(), '-I', '-B', lx_lexq(), $store), $args);
+function lx_run ( $store, $args, $timeout = 120, $script = '' ) {
+	$cmd = array_merge(array(lx_python(), '-I', '-B', $script !== '' ? $script : lx_lexq(), $store), $args);
 	$proc = @proc_open($cmd, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
 	if ( !is_resource($proc) ) return array('error' => 'the query program could not be started');
 	stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);

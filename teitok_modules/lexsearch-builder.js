@@ -12,7 +12,7 @@
 // (sense[ class = … AND idiom == true ]). Levels and fields carry the names and explanations the dictionary's people
 // give them (LXB_KINDS, LXB_DESC, display settings). It opens as a pop-up over the search page.
 (function () {
-	var S = window.LXB_SCHEMA, LABELS = window.LXB_LABELS || {}, API = window.LXB_API || '';
+	var S = window.LXB_SCHEMA, HIDE = window.LXB_HIDE || [], LABELS = window.LXB_LABELS || {}, API = window.LXB_API || '';
 	var DESC = window.LXB_DESC || {}, KINDS = window.LXB_KINDS || {};
 	var box = document.getElementById('lxb'), ta = document.querySelector('#lx-form textarea');
 	if ( !S || !box || !ta ) return;
@@ -27,6 +27,8 @@
 		return t;
 	}
 	function label ( f ) { return LABELS[f] || LABELS[String(f).toLowerCase()] || f; }
+	// fields the dictionary's people do not want offered (display settings: not shown); a query that already uses one still works
+	function hidden ( f ) { return HIDE.indexOf(f) >= 0; }
 	function desc ( f ) { return DESC[f] || DESC[String(f).toLowerCase()] || ''; }
 	function kindLabel ( k ) { return (KINDS[k] && KINDS[k].label) || KINDNAME[k] || k; }
 	function kindDesc ( k ) { return (KINDS[k] && KINDS[k].description) || ''; }
@@ -52,7 +54,7 @@
 	// then texts, then fields with a list of values, then the open ones
 	function mainFields ( kind ) {
 		var k = kindInfo(kind), out = [];
-		var add = function ( n ) { if ( out.indexOf(n) < 0 ) out.push(n); };
+		var add = function ( n ) { if ( out.indexOf(n) < 0 && !hidden(n) ) out.push(n); };
 		if ( kind == 'entry' ) ['lemma', 'pos', 'lang'].forEach(function ( n ) { if ( k.fields.some(function ( f ) { return f.name == n; }) ) add(n); });
 		k.texts.forEach(function ( t ) { add(textField(kind, t)); });
 		k.fields.filter(function ( f ) { return !f.source && f.closed; }).forEach(function ( f ) { add(f.name); });
@@ -61,7 +63,7 @@
 	}
 	function cond ( kind, field, op, value, fixed ) {
 		var f = fieldInfo(kind, field);
-		return {type: 'cond', field: f.name || field, op: op || (f.text ? 'word' : 'is'), value: value || '', fixed: !!fixed};
+		return {type: 'cond', kind: kind, field: f.name || field, op: op || (f.text ? 'word' : 'is'), value: value || '', fixed: !!fixed};
 	}
 	function group ( kind, withRows, depth ) {
 		var g = {type: 'group', kind: kind, join: 'AND', neg: false, items: [], folded: false, depth: depth || 0};
@@ -74,7 +76,7 @@
 		kindInfo(g.kind).parts.forEach(function ( p ) {
 			if ( g.items.some(function ( it ) { return it.type == 'group' && !it.link && it.kind == p; }) ) return;
 			var ng = group(p, true, g.depth + 1);
-			ng.folded = ng.depth > 1;
+			ng.folded = true;     // every section below the entry starts as one line: the form is long, open what you need
 			g.items.push(ng);
 		});
 	}
@@ -83,6 +85,7 @@
 		g.depth = depth;
 		g.items.forEach(function ( it ) { if ( it.type == 'group' ) complete(it, it.link ? 0 : depth + 1); });
 		addRows(g); addSections(g);
+		if ( depth > 0 || g.link ) g.folded = !groupText(g);   // a query read back opens the sections that have conditions
 	}
 	function addRows ( g ) {    // the main fields as rows, those that are not there yet
 		var kind = g.link ? 'entry' : g.kind;
@@ -90,21 +93,23 @@
 			if ( !g.items.some(function ( it ) { return it.type == 'cond' && it.field.toLowerCase() == n.toLowerCase(); }) ) g.items.push(cond(kind, n, null, '', true));
 		});
 	}
-	var root = group('entry'), countBy = '', fromText = false;
+	var root = group('entry'), countBy = '', countBy2 = '', fromText = false;
 
 	// ── query text ──
-	function quote ( v ) { return /^[\w\-.:]+$/.test(v) && !/^(and|or|not|is)$/i.test(v) ? v : '"' + v.replace(/"/g, '') + '"'; }
-	function reEsc ( v ) { return v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+	// a value that can stand without quotes: unquoted, * and ? are wildcards; quoted, it is a regular expression
+	function bare ( v ) { return /^[^\s()\[\];\/=<>"*?\\]+$/.test(v) && !/^(and|or|not|is)$/i.test(v); }
+	function exact ( v ) { return bare(v) ? v : '"' + v.replace(/["\\]/g, '\\$&') + '"'; }
+	function reEsc ( v ) { return v.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&'); }
 	function condText ( c ) {
 		if ( !c.field || c.value === '' ) return '';
 		var v = c.value;
 		switch ( c.op ) {
-			case 'is': return c.field + ' == ' + quote(v);
-			case 'not': return c.field + ' <> ' + quote(v);
-			case 'word': return c.field + ' = ' + quote(v);
-			case 'starts': return c.field + ' =/regexp "^' + reEsc(v).replace(/"/g, '') + '"';
-			case 'ends': return c.field + ' =/regexp "' + reEsc(v).replace(/"/g, '') + '$"';
-			case 're': return c.field + ' =/regexp "' + v.replace(/"/g, '') + '"';
+			case 'is': return c.field + (bare(v) ? ' = ' : ' == ') + exact(v);
+			case 'not': return c.field + ' <> ' + exact(v);
+			case 'word': return fieldInfo(c.kind, c.field).text && bare(v) ? c.field + ' = ' + v : c.field + ' =/regexp "^' + reEsc(v) + '$"';
+			case 'starts': return bare(v) ? c.field + ' = ' + v + '*' : c.field + ' = "' + reEsc(v) + '.*" %c';
+			case 'ends': return bare(v) ? c.field + ' = *' + v : c.field + ' = ".*' + reEsc(v) + '" %c';
+			case 're': return c.field + ' = "' + v.replace(/(^|[^\\])"/g, '$1\\"') + '"';
 		}
 		return '';
 	}
@@ -132,29 +137,37 @@
 	function update () {
 		if ( fromText ) { showLive(); return; }    // the text was typed: leave it as it is
 		var q = groupText(root);
-		if ( q && countBy ) q += ' ; count by ' + countBy;
+		// counting with no conditions counts over everything: * matches every headword
+		if ( countBy ) q = (q || '*') + ' ; count by ' + countBy + (countBy2 ? ', ' + countBy2 : '');
 		ta.value = q;
 		showLive();
 	}
 
 	// ── reading a typed query back (lexq --parse): null when the form cannot show it ──
-	var RE_META = /[.*+?^${}()|[\]\\]/;
 	function toCond ( n, kind, negated ) {
-		var field = n[1], rel = n[2], mods = Array.isArray(n[3]) ? {} : (n[3] || {}), term = n[4];
+		var field = n[1], rel = n[2], mods = Array.isArray(n[3]) ? {} : (n[3] || {}), term = n[4], quoted = n[5];
 		var other = Object.keys(mods).filter(function ( m ) { return m != 'regexp'; });
 		if ( other.length ) return null;    // ignoreCase, lang, … : not in the form
-		var op;
-		if ( rel == '==' || rel == 'is' ) op = 'is';
-		else if ( rel == '<>' ) op = 'not';
-		else if ( rel == '=' && mods.regexp ) {
-			var unesc = function ( s ) { return s.replace(/\\(.)/g, '$1'); };
-			if ( /^\^/.test(term) && !RE_META.test(term.slice(1).replace(/\\./g, '')) ) { op = 'starts'; term = unesc(term.slice(1)); }
-			else if ( /\$$/.test(term) && !RE_META.test(term.slice(0, -1).replace(/\\./g, '')) ) { op = 'ends'; term = unesc(term.slice(0, -1)); }
-			else op = 're';
-		} else if ( rel == '=' ) op = 'word';
-		else return null;
-		if ( negated ) { if ( op != 'is' ) return null; op = 'not'; }
+		var unesc = function ( s ) { return s.replace(/\\(.)/g, '$1'); };
 		if ( field.toLowerCase() == 'cql.serverchoice' ) field = 'lemma';
+		var op;
+		if ( rel == '==' || rel == 'is' || rel == '<>' ) {
+			if ( mods.regexp ) return null;
+			op = rel == '<>' ? 'not' : 'is'; term = unesc(term);
+		} else if ( rel == '=' && mods.regexp ) {    // some word of the value is this
+			var w = /^\^(.*)\$$/.exec(term);
+			if ( !w || /[.*+?^${}()|[\]]/.test(w[1].replace(/\\./g, '')) ) return null;
+			op = 'word'; term = unesc(w[1]);
+		} else if ( rel == '=' && quoted ) op = 're';
+		else if ( rel == '=' ) {
+			var m = /^(\*?)([^*?\\]*)(\*?)$/.exec(term);
+			if ( !m || (m[1] && m[3]) ) return null;
+			if ( m[3] ) op = 'starts';
+			else if ( m[1] ) op = 'ends';
+			else op = fieldInfo(kind, field).text ? 'word' : 'is';
+			term = m[2];
+		} else return null;
+		if ( negated ) { if ( op != 'is' ) return null; op = 'not'; }
 		return cond(kind, field, op, term, false);
 	}
 	function flat ( n, op, out ) {    // a chain of one boolean operator; NOT (a AND NOT b) counts as AND
@@ -166,7 +179,7 @@
 	}
 	function toItem ( n, kind, neg ) {
 		if ( n[0] == '__NEG' ) return toItem(n[1], kind, true);
-		if ( n[0] == 'NOTPART' ) return neg ? null : toItem(n[1], kind, true);
+		if ( n[0] == 'NOTPART' ) return neg || n[1][0] != 'PART' && n[1][0] != 'LINK' ? null : toItem(n[1], kind, true);
 		if ( n[0] == 'SEARCH' ) return toCond(n, kind, neg);
 		if ( n[0] == 'PART' || n[0] == 'LINK' ) {
 			var g = n[0] == 'PART' ? group(n[1], false) : group('entry', false);
@@ -193,16 +206,18 @@
 	var note = null, timer = null;
 	function readText () {
 		var q = ta.value.trim();
-		if ( q === '' ) { root = group('entry'); countBy = ''; setNote(''); render(); return; }
+		if ( q === '' ) { root = group('entry'); countBy = countBy2 = ''; setNote(''); render(); return; }
+		var all = /^\*\s*(?:;\s*count by ([^\s,]+)(?:\s*,\s*([^\s,]+))?)?$/i.exec(q);    // everything: an empty form
+		if ( all ) { root = group('entry'); countBy = all[1] || ''; countBy2 = all[2] || ''; setNote(''); fromText = true; render(); fromText = false; return; }
 		fetch(API + '&act=parse&q=' + encodeURIComponent(q)).then(function ( r ) { return r.json(); }).then(function ( d ) {
 			if ( d.error ) { setNote('The query is not complete yet: ' + d.error); return; }
 			var g = group('entry', false);
 			var cmd = d.cmd ? d.cmd.join(' ') : '';
-			var m = /^count by (\S+)$/i.exec(cmd);
+			var m = /^count by ([^\s,]+)(?:[\s,]+([^\s,]+))?$/i.exec(cmd);
 			if ( cmd && !m ) { setNote('The form cannot show "; ' + cmd + '"; the text is kept as you typed it.'); return; }
 			if ( !fill(g, d.tree, 'entry') ) { setNote('This query has parts the form cannot show (brackets mixing AND and OR, modifiers such as /ignoreCase); the text is kept as you typed it.'); return; }
 			complete(g, 0);
-			root = g; countBy = m ? m[1] : ''; setNote('');
+			root = g; countBy = m ? m[1] : ''; countBy2 = m && m[2] || ''; setNote('');
 			fromText = true; render(); fromText = false;
 		}).catch(function () {});
 	}
@@ -220,10 +235,11 @@
 		s.appendChild(el('option', {value: '', text: 'choose a field…'}));
 		var k = kindInfo(kind), plain = el('optgroup', {label: 'values'}), src = el('optgroup', {label: 'source values'}), tx = el('optgroup', {label: 'texts'});
 		k.fields.forEach(function ( f ) {
+			if ( hidden(f.name) && c.field != f.name ) return;
 			var t = label(f.name) + (f.closed ? ' (' + f.values.length + ' values)' : '');
 			(f.source ? src : plain).appendChild(el('option', {value: f.name, text: t}));
 		});
-		k.texts.forEach(function ( t ) { tx.appendChild(el('option', {value: textField(kind, t), text: label(textField(kind, t))})); });
+		k.texts.forEach(function ( t ) { if ( hidden(textField(kind, t)) && c.field != textField(kind, t) ) return; tx.appendChild(el('option', {value: textField(kind, t), text: label(textField(kind, t))})); });
 		[plain, tx, src].forEach(function ( g ) { if ( g.children.length ) s.appendChild(g); });
 		s.value = c.field || '';
 		s.onchange = function () {
@@ -313,7 +329,10 @@
 				text: '+ another', onclick: function () { var ng = group(g.kind, true, g.depth); parentList.splice(parentList.indexOf(g) + 1, 0, ng); render(); }}));
 		}
 		if ( g.folded ) {
-			head.appendChild(el('code', {'class': 'lxb-sum', text: groupText(g) || '(no conditions yet)'}));
+			var nf = g.items.filter(function ( it ) { return it.type == 'cond'; }).length;
+			head.appendChild(el('code', {'class': 'lxb-sum', text: groupText(g) || (nf ? nf + ' fields: open to use them' : '(no conditions yet)')}));
+			head.style.cursor = 'pointer';
+			head.onclick = function ( ev ) { if ( ev.target.closest('select, .lxb-x, .lxb-again, .lxb-fold') ) return; g.folded = false; render(); };
 			if ( parentList ) head.appendChild(removeBtn(parentList, g));
 			return el('div', {'class': 'lxb-group folded'}, [head]);
 		}
@@ -386,20 +405,34 @@
 		panel.appendChild(renderGroup(root, null, null));
 		var dlg = el('div', {'class': 'lxb-dialog', role: 'dialog', 'aria-label': 'Query builder'}, [bar, panel]);
 		box.appendChild(dlg);
-		// count by: any field of any kind, or the resource
-		var cs = el('select', {'aria-label': 'Count by'});
-		cs.appendChild(el('option', {value: '', text: 'list the entries'}));
-		cs.appendChild(el('option', {value: 'resource', text: 'count entries per resource'}));
-		var seen = {};
-		Object.keys(S.kinds).forEach(function ( kd ) {
-			S.kinds[kd].fields.forEach(function ( f ) {
-				if ( seen[f.name] || f.source ) return; seen[f.name] = 1;
-				cs.appendChild(el('option', {value: f.name, text: 'count entries per ' + label(f.name)}));
-			});
-		});
-		if ( countBy && !seen[countBy] && countBy != 'resource' ) cs.appendChild(el('option', {value: countBy, text: 'count entries per ' + countBy}));
-		cs.value = countBy; cs.onchange = function () { countBy = cs.value; update(); };
-		panel.appendChild(el('div', {'class': 'lxb-row lxb-count'}, [el('span', {text: 'Show: '}), cs]));
+		// show: the entries, or counts; for counts a second list says per what (any field of any kind, or the resource)
+		var mode = el('select', {'aria-label': 'Show'});
+		mode.appendChild(el('option', {value: '', text: 'list'}));
+		mode.appendChild(el('option', {value: 'count', text: 'count'}));
+		mode.value = countBy ? 'count' : '';
+		mode.onchange = function () { countBy = mode.value ? 'resource' : ''; countBy2 = ''; render(); };
+		var show = [el('span', {text: 'Show: '}), mode];
+		if ( countBy ) {
+			// per what to count, and optionally a second field
+			var pick = function ( value, none, set ) {
+				var cs = el('select', {'aria-label': none === null ? 'Count by' : 'And by'});
+				if ( none !== null ) cs.appendChild(el('option', {value: '', text: none}));
+				cs.appendChild(el('option', {value: 'resource', text: 'resource'}));
+				var seen = {resource: 1};
+				Object.keys(S.kinds).forEach(function ( kd ) {
+					S.kinds[kd].fields.forEach(function ( f ) {
+						if ( seen[f.name] || f.source || hidden(f.name) ) return; seen[f.name] = 1;
+						cs.appendChild(el('option', {value: f.name, text: label(f.name)}));
+					});
+				});
+				if ( value && !seen[value] ) cs.appendChild(el('option', {value: value, text: label(value)}));
+				cs.value = value; cs.onchange = function () { set(cs.value); update(); };
+				return cs;
+			};
+			show.push(el('span', {text: ' entries per '}), pick(countBy, null, function ( v ) { countBy = v; }),
+				el('span', {text: ' and '}), pick(countBy2, '(nothing)', function ( v ) { countBy2 = v; }));
+		}
+		panel.appendChild(el('div', {'class': 'lxb-row lxb-count'}, show));
 		panel.scrollTop = keep;
 		update();
 	}

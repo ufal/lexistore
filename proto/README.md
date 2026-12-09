@@ -11,13 +11,18 @@ is production code.
 | `ssc2lex.py` | SynSemClass 5.x XML → lexjsonl: a classes resource (classes, roles, hierarchy as concepts) and one resource per language (members as senses, slots with roles, links to PDT-Vallex, VALLEX, FrameNet …) |
 | `geczlex2lex.py` | GeCzLex (HTML pages) → lexjsonl: Czech and German connectives, senses with translation equivalents, links to CzeDLex |
 | `pdtvallex2lex.py` | PDT-Vallex-format valency lexicons (PDT-Vallex, EngVallex) → lexjsonl: words, frames as senses, slots with VALLEX-like form notation |
+| `derinet2lex.py` | DeriNet 2.x (TSV) → lexjsonl: lexemes with segmentation into morphs, derivation/compounding/variant links, semantic labels, corpus frequency |
+| `uder2lex.py` | Universal Derivations 1.1 → lexjsonl, one file per dataset (through `derinet2lex.py`), with each dataset's licence |
 | `czengvallex2lex.py` | CzEngVallex frame pairs → lexjsonl, linked to PDT-Vallex 4.5 (ids through vallex.changes) and EngVallex 2.0 |
 | `czedlex2lex.py` | CzeDLex (PML lexicon of Czech discourse connectives) → lexjsonl: lemmas as entries, variants as forms, usages as senses with examples and complex forms |
 | `visdic2lex.py` | VisDic / DEBVisDic wordnet XML → lexjsonl: synsets as concepts, literals as senses of `lemma#UPOS` entries, ILR and other relations as links, plus a report |
 | `xdxf2lex.py` | XDXF → lexjsonl, plus a report |
 | `wiktextract2xdxf.py` | Kaikki.org Wiktextract JSONL → logical XDXF, for `xdxf2lex.py` |
 | `lexstore.py` | lexjsonl files → one SQLite store (units with subtree ranges, values, tokens, FTS5 texts, links) |
-| `lexq.py` | LQL → SQL over the store; CLI. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list; `--resource` and/or `--lang`), `--languages`, `--parse` / `--suggest` (the query builder) |
+| `dcql.py` | DCQL (DeriSearch's query language) front end: its own parser, the same query tree as LQL; `lexq.py … --ql dcql` (QUERY-SPEC.md §11) |
+| `lexexport.py`, `exporters/` | export to SKOS, OntoLex-Lemon, TEI Lex-0, XDXF, RDF, lexjsonl through definitions (`exporters/defs/`); no lexicon-specific code (../EXPORT-SPEC.md) |
+| `lexq.py` | LQL → SQL over the store; CLI. `--ql dcql` for DCQL. Also `--stats`, `--entry UID`, `--record UID`, `--schema` (for the query builder), `--browse` / `--probe` / `--neighbours UID` / `--letters` (the headword list; `--resource` and/or `--lang`), `--languages`, `--parse` / `--suggest` (the query builder) |
+| `countby.py` | `; count by A, B`: entries per pair of values |
 | `lexfcs.py` | the LexFCS side for an FCS endpoint (FQS): strict LexCQL search with entries flattened into LexFCS fields, the available fields, a `settings.fcs` block |
 | `headwords.py` | the headword list (table `hw`) in each resource's language order and per language over all resources, and the letter rows; run by `lexstore.py`, or on an existing store |
 | `collate.php` | ICU order and letters through PHP's intl, for `headwords.py` (pw_dict's letter rules) |
@@ -59,6 +64,10 @@ python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/synsemclass.d
 python3 -I proto/czedlex2lex.py work/czedlex1.0/czedlex1.0/PML/czedlex1.0.pml work/czedlex1.0/czedlex.lex.jsonl --report work/czedlex1.0/report.tsv
 python3 -I proto/geczlex2lex.py work/geczlex/geczlex1.0/HTML work/geczlex/geczlex.lex.jsonl --report work/geczlex/report.tsv
 python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/czedlex.db work/czedlex1.0/czedlex.lex.jsonl work/geczlex/geczlex.lex.jsonl
+python3 -I proto/derinet2lex.py work/derinet/derinet-2-3.tsv work/derinet/derinet-2.3.lex.jsonl --report work/derinet/report.tsv
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/derinet.db work/derinet/derinet-2.3.lex.jsonl
+python3 -I proto/uder2lex.py work/uder/UDer-1.1 work/uder/lex     # from repositories/UDer-1.1.tgz
+python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons/Lexicons/uder.db work/uder/lex/*.lex.jsonl
 python3 -I proto/visdic2lex.py ~/flexitools/teitok/lexicons-test/tmp/nas_anotacni_slovnik.xml work/visdic/nas_anotacni_slovnik.lex.jsonl \
     --resource nas-anotacni-slovnik --lang cs --title nas_anotacni_slovnik --report work/visdic/report.tsv
 python3 -I proto/lexstore.py ~/flexitools/teitok/lexicons-test/Lexicons/nas.db work/visdic/nas_anotacni_slovnik.lex.jsonl

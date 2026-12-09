@@ -28,14 +28,14 @@ The coverage target is the standard lexicon formats, LINDAT's first. UniSegments
 
 | (a) works? | (b) home | (c) stable? |
 |---|---|---|
-| prototype runs on all of UniSeg (62 datasets, 1.6 M entries), the valency family (VALLEX 4.5, DeriVallex, NomVallex, PDT-Vallex, EngVallex, CzEngVallex), SynSemClass, CzeDLex + GeCzLex, CLDF (Swadesh), XDXF and VisDic (2026-12-04) | proposed: readers in flexiconv → lexjsonl → own SQLite store; FQS serves it (native API + LexFCS) | no: file format and query language are drafts |
+| prototype runs on all of UniSeg (62 datasets, 1.6 M entries), the valency family (VALLEX 4.5, DeriVallex, NomVallex, PDT-Vallex, EngVallex, CzEngVallex), SynSemClass, CzeDLex + GeCzLex, DeriNet 2.3 (1.04 M lexemes) and Universal Derivations 1.1 (27 datasets, 20 languages, 1.78 M lexemes; 2026-12-05), CLDF (Swadesh), XDXF and VisDic | proposed: readers in flexiconv → lexjsonl → own SQLite store; FQS serves it (native API + LexFCS) | no: file format and query language are drafts |
 
 ## Documents
 
 | file | what |
 |---|---|
 | [LEXJSONL-SPEC.md](LEXJSONL-SPEC.md) | the canonical file format (draft 0.1) + `lexjsonl.schema.json`, `validate.py` |
-| [QUERY-SPEC.md](QUERY-SPEC.md) | LQL, the lexicon query language: LexCQL plus brackets (draft 0.1) |
+| [QUERY-SPEC.md](QUERY-SPEC.md) | LQL, the lexicon query language, with LexCQL and DCQL as dialects (draft 0.1) |
 | [MAPPINGS.md](MAPPINGS.md) | per source format: how a reader maps it; shared tag tables; data notes for the maintainers |
 | [proto/README.md](proto/README.md) | the prototype: reader, store builder, query compiler, tests |
 | `examples/` | small entries for the regression test: three hand-written next to their sources (UniSeg `učitel`, an XDXF article, a VALLEX-shaped lexeme), and CzeDLex `a` trimmed (forms inside a sense) |
@@ -89,7 +89,7 @@ The spec has the details.
 | **Own SQLite store, not pando** | lexica are small documents queried with "has a part such that"; pando's strengths (positions, sequences, huge corpora) are not needed, and its gaps (one `having`, regions as hits) are exactly what is needed. Pando stays for links to corpora (frequencies, examples, lemma lists → corpus queries) |
 | **Not SPARQL** | powerful but unusable: every query depends on each dataset's own labels, and there is no standard. Here labels are fixed once, at conversion |
 | **Not PML-TQ, not an invented "LexQL"** | PML-TQ is better but not ideal. LexQL's CQL-looking brackets with another meaning would confuse CQL users |
-| **LQL, LexCQL plus brackets** | the lexicon query language of these pages. Every LexCQL query stays valid and means what LexFCS says. Brackets name one part (`sense[ … ]`), descendants rather than children, and a value is inherited from above |
+| **LQL** | the lexicon query language of these pages: `= word` whole value with wildcards, `= "…"` regular expression, `==` literal; LexCQL is a dialect. Brackets name one part (`sense[ … ]`), descendants rather than children, and a value is inherited from above |
 | **Standard JSON query languages only as execution or expert routes** | jq, JSONPath (RFC 9535), SQL/JSON path (PostgreSQL `.**` with GIN indexes) and Mongo `$elemMatch` can do nesting, but none has LexCQL's text semantics (tokenised `=`, accent folding) or inheritance. jq stays useful for checking files |
 
 ## Prototype results (2026-11-25)
@@ -168,6 +168,7 @@ local test bed (`/teitok/flexitools/<project>/index.php?action=…`). They call
 | `../views/lexview-vallex.inc.php` | a view module (not installed: copied into a project's `Sources/`): VALLEX entries shown as VALLEX's own interface shows them |
 | `lexentry.php` | one entry on a page of its own, with a way back to the results or the list, and the previous and next headword |
 | `lexentry-view.inc.php` | the dictionary-article layout, used by both entry pages |
+| `lexexport.php`, `lexexport.inc.php` | the Export tab and its download; off until the author allows it (EXPORT-SPEC.md) |
 | `lex.inc.php` | shared: which lexicons a project has, running `lexq.py`, page frame, technical view |
 | `lexcql-search.php` | the first draft (form, results and entry on one page), kept as it was; not installed |
 | `install-lex.pl` | the installer (below) |

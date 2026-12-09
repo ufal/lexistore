@@ -43,12 +43,18 @@ foreach ( ($sc['kinds'] ?? array()) as $kind => $k ) foreach ( $k['fields'] as $
 	$fields[$f['name']]['kinds'][] = $kind;
 	if ( !empty($f['values']) ) foreach ( array_slice($f['values'], 0, 4) as $v ) $fields[$f['name']]['ex'][$v[0]] = 1;
 };
+foreach ( ($sc['kinds'] ?? array()) as $kind => $k ) foreach ( ($k['texts'] ?? array()) as $t ) {   // texts (definition, gloss, note) can be named or hidden too
+	if ( $t === 'text' ) continue;
+	$fields[$t]['kinds'][] = $kind;
+};
 ksort($fields, SORT_NATURAL | SORT_FLAG_CASE);
 $kinds = array_keys($sc['kinds'] ?? array());
 
 if ( session_status() != PHP_SESSION_ACTIVE ) @session_start();
 if ( empty($_SESSION['lxadm']) ) $_SESSION['lxadm'] = bin2hex(random_bytes(12));
 $msg = '';
+$EXPFORMATS = lx_run($store['path'], array('--formats'), 30, lx_lexexport());
+if ( !is_array($EXPFORMATS) || isset($EXPFORMATS['error']) ) $EXPFORMATS = array();
 if ( $_SERVER['REQUEST_METHOD'] == 'POST' ) {
 	if ( ($_POST['tok'] ?? '') !== $_SESSION['lxadm'] ) $msg = "<div class='lx-err'>{%The form was out of date; nothing was saved. Please try again.}</div>";
 	else {
@@ -77,6 +83,16 @@ if ( $_SERVER['REQUEST_METHOD'] == 'POST' ) {
 			if ( $label !== '' || $desc !== '' ) $ks[$k] = array_filter(array('label' => $label, 'description' => $desc));
 		};
 		if ( $ks ) $new['kinds'] = $ks;
+		// what may be exported, and how (the Export tab): nothing until the author allows it
+		$ef = array_values(array_intersect(array_column($EXPFORMATS, 'id'), (array)($_POST['xformats'] ?? array())));
+		$xu = trim((string)($_POST['xuri'] ?? ''));
+		$old = $disp[$iscoll ? 'collections' : 'resources'][$res]['export'] ?? null;
+		$outer = !empty($disp['export']['allow']) || ( !$iscoll && !empty($disp['collections'][(string)($mine['collection']['id'] ?? $mine['parent'] ?? '')]['export']['allow']) );
+		// saved when allowed, when a web address is given, or when it switches off what an outer level allows
+		if ( !empty($_POST['xallow']) || $xu !== '' || is_array($old) || $outer ) {
+			$new['export'] = array('allow' => !empty($_POST['xallow']), 'uri_base' => $xu, 'formats' => $ef);
+			if ( !empty($old['exclude']) ) $new['export']['exclude'] = $old['exclude'];
+		};
 		$where = $iscoll ? 'collections' : 'resources';
 		if ( $iscoll ) unset($new['part'], $new['fields'], $new['show'], $new['kinds']);
 		if ( $new ) $disp[$where][$res] = $new; else unset($disp[$where][$res]);
@@ -119,9 +135,18 @@ foreach ( $META as $k => $label ) {
 		: "<input type='text' name='m[$k]' value='" . lx_h($cur) . "' placeholder='" . lx_h($ph) . "'>";
 	$maintext .= "<tr><th>$label</th><td>$in</td></tr>";
 };
-if ( $iscoll ) { $maintext .= "</table><p class='lx-note'>{%This is shown on the collection's page; the page of each part links to it.}</p>"
+// export: allowed or not, the URI base the RDF formats need, and which formats are offered (default: all of them)
+$ex = isset($mine['export']) ? (array)$mine['export'] : lx_export_settings($store, $res, $mine);   // what applies now, from this level or an outer one
+$xhtml = "<h3>{%Export}</h3><p><label><input type='checkbox' name='xallow' value='1'" . (!empty($ex['allow']) ? " checked" : "") . "> {%Allow this dictionary to be downloaded in other formats}</label></p>"
+	. "<p class='lx-hint'>{%Off until you allow it. Users are offered the formats that fit completely (verdict yes); tick a format to offer it even when it only fits partly. The Export tab lists what each format can take of this dictionary; only what can be mapped is exported. Check the licence first: a converted copy is an adaptation.}</p>"
+	. "<table class='lx-tbl' style='width:auto'><tr><th>{%Formats offered}</th></tr><tr><td>";
+$chosen = array_diff((array)($ex['formats'] ?? array()), array('@yes'));   // none ticked = the formats that fit completely
+foreach ( $EXPFORMATS as $f ) $xhtml .= "<label style='margin-right:14px'><input type='checkbox' name='xformats[]' value='" . lx_h($f['id']) . "'" . (in_array($f['id'], $chosen, true) ? " checked" : "") . "> " . lx_h($f['label']) . "</label>";
+$xhtml .= "</td></tr><tr><th>{%Web address for the exported items}</th></tr><tr><td><input type='text' name='xuri' value='" . lx_h($ex['uri_base'] ?? '') . "' placeholder='https://example.org/lexicon/' style='width:100%'>"
+	. "<div class='lx-hint'>{%Needed by the RDF formats (SKOS, OntoLex, RDF): every entry and concept gets an address under it. Choose one that will stay.}</div></td></tr></table>";
+if ( $iscoll ) { $maintext .= "</table>" . $xhtml . "<p class='lx-note'>{%This is shown on the collection's page; the page of each part links to it.}</p>"
 	. "<div class='lx-row'><button type='submit' class='lx-btn'>{%Save}</button></div></form></section></div></div>"; return; };
-$maintext .= "</table>";
+$maintext .= "</table>" . $xhtml;
 // the dictionary's own view of its entries, when there are view modules (lexview-*.inc.php)
 $views = lx_views();
 if ( $views ) {

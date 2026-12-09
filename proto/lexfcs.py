@@ -176,7 +176,7 @@ def lexq_url(s):
 
 def search(db, query, offset=0, limit=50, resources=None, ref=None):
     strict(query)
-    res = lexq.run(db, query, limit=limit, offset=offset, resources=resources)
+    res = lexq.run(db, query, limit=limit, offset=offset, resources=resources, ql="lexcql")
     if "count_by" in res:
         raise QueryError("commands are not LexCQL", "unsupported")
     return {"total": res["total"], "rows": [entry(db, r["uid"], ref) for r in res["rows"]], "seconds": res["seconds"]}

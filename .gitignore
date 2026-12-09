@@ -11,3 +11,10 @@
 __pycache__/
 *.pyc
 .DS_Store
+dev/
+tests/
+tmp/
+Old/
+view/
+views/
+/QUERY-COMPARISON.md

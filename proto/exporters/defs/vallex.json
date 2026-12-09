@@ -1,0 +1,86 @@
+{
+ "id": "vallex",
+ "description": "VALLEX, PDT-Vallex, EngVallex, CzEngVallex, NomVallex, DeriVallex: an entry's senses are valency frames, slots their arguments. Valency properties have no standard term, so the OntoLex export names them in its own vocabulary (lx:), one predicate per field.",
+ "match": {
+  "mapping": [
+   "vallex-default",
+   "pdtvallex-default",
+   "czengvallex-default"
+  ],
+  "resource": [
+   "vallex-*",
+   "pdt-vallex-*",
+   "engvallex-*",
+   "nomvallex-*",
+   "derivallex-*",
+   "czengvallex"
+  ]
+ },
+ "links": {
+  "engvallex": "see-also",
+  "pdtvallex": "see-also",
+  "full-verb": "see-also",
+  "lvc": "see-also",
+  "neg-lvc": "see-also"
+ },
+ "formats": {
+  "ontolex": {
+   "props": {
+    "functor": "lx:functor",
+    "oblig": "lx:oblig",
+    "forms": "lx:forms",
+    "prep": "lx:prep",
+    "Case": "lx:case",
+    "conj": "lx:conj",
+    "added": "lx:added",
+    "uncertain": "lx:uncertain",
+    "state": "lx:state",
+    "typical": "lx:typical",
+    "rare": "lx:rare",
+    "alternation": "lx:alternation",
+    "class": "lx:class",
+    "control": "lx:control",
+    "diathesis": "lx:diathesis",
+    "idiom": "lx:idiom",
+    "reciprocity": "lx:reciprocity",
+    "reciprverb": "lx:reciprverb",
+    "reflexivity": "lx:reflexivity",
+    "reflexverb": "lx:reflexverb",
+    "semcategory": "lx:semcategory",
+    "derivation": "lx:derivation",
+    "valdiff": "lx:valdiff",
+    "negation": "lx:negation",
+    "propbank": "lx:propbank",
+    "frequency": "lx:frequency",
+    "refl": "lx:refl",
+    "Aspect": "lx:aspect",
+    "Polarity": "lx:polarity",
+    "Variant": "lx:variant",
+    "commonness": "lx:commonness",
+    "construction": "lx:construction",
+    "auxiliary": "lx:auxiliary",
+    "roles": "lx:roles",
+    "vn_role": "lx:vn_role",
+    "cs_functor": "lx:cs_functor",
+    "hom": "lx:homograph",
+    "status": "lx:status",
+    "functor_mapping": "lx:functormapping",
+    "example.lemma": "lx:lemma"
+   },
+   "links": {
+    "derived-from": "lx:derivedFrom",
+    "alternation": "lx:alternation"
+   }
+  },
+  "teilex0": {
+   "props": {
+    "slot.oblig": "obligatoriness",
+    "slot.forms": "forms",
+    "slot.prep": "preposition",
+    "slot.Case": "case",
+    "slot.conj": "conjunction",
+    "slot.vn_role": "vn_role"
+   }
+  }
+ }
+}

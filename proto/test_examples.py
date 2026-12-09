@@ -14,8 +14,24 @@ import lexq  # noqa: E402
 
 # query → expected entry ids (set); a string instead of a set = expected error fragment
 CASES = {
-    "light": {"light#NOUN", "light bulb#NOUN"},
-    "bulb": {"light bulb#NOUN"},
+    "light": {"light#NOUN"},                                          # a plain term is the whole value
+    "bulb": set(),
+    "*bulb": {"light bulb#NOUN"},
+    "Light": {"light#NOUN"},                                          # unquoted ignores case
+    '"Light"': set(),                                                 # quoted respects it
+    '"Light" %c': {"light#NOUN"},
+    '"lig.*"': {"light#NOUN", "light bulb#NOUN"},
+    'lemma = "lig*"': set(),                                          # in quotes * is a repetition
+    'lemma = "*ight"': "not a valid one",
+    'lemma = "light|učitel"': {"light#NOUN", "učitel#NOUN"},
+    "lemma = lig*": {"light#NOUN", "light bulb#NOUN"},
+    "lemma == lig*": set(),                                           # == is literal
+    'definition = "vyučov.*"': {"vx-ucit"},
+    'definition = "Vyučovat"': set(),
+    ("lexcql", "bulb"): {"light bulb#NOUN"},                          # LexCQL: a word in the value
+    ("lexcql", 'lemma = "light"'): {"light#NOUN", "light bulb#NOUN"},
+    ("lexcql", "lemma == lig*"): {"light#NOUN", "light bulb#NOUN"},
+    ("lexcql", "sense[ pos is NOUN ]"): "not LexCQL",
     "lemma == bulb": set(),
     "lemma = osvětlení": set(),                                       # LexFCS lemma is the headword
     "translation = osvětlení": {"light#NOUN"},
@@ -25,7 +41,6 @@ CASES = {
     'lemma == "light bulb"': {"light bulb#NOUN"},
     "lemma == Light": set(),
     "lemma ==/ignoreCase Light": {"light#NOUN"},
-    "lemma == lig*": {"light#NOUN", "light bulb#NOUN"},
     'lemma =/regexp "^l.*t$"': {"light#NOUN", "light bulb#NOUN"},
     "sense[ translation = osvětlení ]": {"light#NOUN"},
     "translation = svetlo": set(),
@@ -54,41 +69,163 @@ CASES = {
     "Case is Loc AND Number is Sing": {"učitel#NOUN"},                        # flat: anywhere in entry
     "segmentation = el": {"učitel#NOUN"},
     "morph[ position == suffix AND morph == el ]": {"učitel#NOUN"},
-    "subentry[ lemma = bulb ]": {"light#NOUN"},
+    "subentry[ lemma = *bulb ]": {"light#NOUN"},
     "^subentry[ lemma = light ]": {"light bulb#NOUN"},
     "main-entry[ lemma == light ]": {"light bulb#NOUN"},
     "any = žárovka": {"light bulb#NOUN"},
-    "light OR učitel": {"light#NOUN", "light bulb#NOUN", "učitel#NOUN"},
-    "light NOT bulb": {"light#NOUN"},
+    "light OR učitel": {"light#NOUN", "učitel#NOUN"},
+    "lig* NOT *bulb": {"light#NOUN"},
     "colour = red": "unknown field",
+    "NOT lemma = lig*": {"učitel#NOUN", "vx-ucit", "l-a"},
+    "lemma != lig* AND pos is NOUN": {"učitel#NOUN"},
+    "NOT (lemma = lig* OR pos = NOUN)": {"vx-ucit", "l-a"},
+    "pos = NOUN AND NOT lemma = lig*": {"učitel#NOUN"},
+    "lemma = light* AND NOT NOT lemma = *bulb": {"light bulb#NOUN"},
+    "entry[ NOT lemma = lig* AND pos is NOUN ]": {"učitel#NOUN"},
+    "not": set(),                                                     # the word
+    ("lexcql", "NOT lemma = light"): "not LexCQL",
     "sens[ pos is NOUN ]": "did you mean sense",
     "lemma = a\\b": "backslash",
+    "sense[ usage = figurative ] AND sense[ usage = figurative ]": set(),     # two different senses
+    "subentry|main-entry[ lemma == light ]": {"light bulb#NOUN"},            # either link
+    "subentry|mainentry[ lemma == light ]": "unknown part or link",
+}
+
+# on a store of derinet-*.lex.jsonl (one family from DeriNet 2.3): query (or (language, query)) → expected lemmas
+DERI_CASES = {
+    # numbers (DeriNet's corpus frequency, derinet-kocka: one family from DeriNet 2.3)
+    "frequency > 100000": {"kočka"},
+    "frequency > 20000 AND frequency <= 30000": {"kočičí", "kočička"},
+    "frequency > x": "needs a number",
+    "frequency >/ignoreCase 5": "modifiers do not apply",
+    # two clauses on the same link or part match two different entries or parts
+    "lemma == kočka AND ^derived-from[ lemma == kočička ] AND ^derived-from[ lemma == kotě ]": {"kočka"},
+    "lemma == kočka AND ^derived-from[ lemma == kočička ] AND ^derived-from[ lemma == kočička ]": set(),
+    "lemma == kočka AND ^derived-from[ semantic_label == Diminutive ] AND ^derived-from[ semantic_label == Diminutive ]": set(),
+    "derived-from[ ^derived-from[ lemma == kočička ] ] AND lemma = koč*": {"kočičí", "kočkař",
+        "kočkovat", "kočkovitý", "kočkový", "koččin"},
+    # DCQL (dcql.py)
+    ("dcql", "kočka"): {"kočka"},
+    ("dcql", '"kočičk.*"'): {"kočička", "kočičkovost", "kočičkový",
+        "kočičkově", "kočičky", "kočičkář",
+        "kočičkářka", "kočičkářčin", "kočičkářův"},
+    ("dcql", '[lemma=="kočka"] [lemma=="kočička"]'): {"kočka"},
+    ("dcql", '[] <SemanticLabel=="Diminutive"> [lemma=".*ička"]'): {"kočka"},
+    ("dcql", '[] <Type=="Compounding"> [lemma=".*ička"]'): set(),
+    ("dcql", '[lemma=="kočka"] ([lemma=="kočička"], [lemma=="kotě"])'): {"kočka"},
+    ("dcql", '[lemma=="kočka"] ([lemma=="kočička"], [lemma=="kočička"])'): set(),
+    ("dcql", '[] [] [lemma=="kočičkářka"]'): {"kočička"},
+    ("dcql", '[lemma="koč.*" misc/corpus_stats/absolute_count>"20000"]'): {"kočka", "kočičí", "kočička"},
+    ("dcql", '[(lemma=="kočka" or lemma=="kočička") not misc/corpus_stats/absolute_count>"100000"]'): {"kočička"},
+    ("dcql", '[lemma=="kočka"'): "expected ']'",
+    ("dcql", '[morfeman=".*:koč:.*"]'): "component[",
 }
 
 
-def main():
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "ex.db"
-        subprocess.run([sys.executable, "-I", str(HERE / "lexstore.py"), str(db_path),
-                        *map(str, sorted((HERE.parent / "examples").glob("*.lex.jsonl")))],
-                       check=True, capture_output=True)
-        db = lexq.connect(db_path)
-        fails = 0
-        for q, want in CASES.items():
-            try:
-                res = lexq.run(db, q, limit=1000)
-                got = {r["id"] for r in res["rows"]}
-                ok = got == want if isinstance(want, set) else False
-                detail = f"got {sorted(got)}"
-            except lexq.QueryError as e:
-                ok = isinstance(want, str) and want in str(e)
-                detail = f"error: {e}"
-            if not ok:
-                fails += 1
-                print(f"FAIL {q!r}: want {want!r}, {detail}")
-        print(f"{len(CASES) - fails}/{len(CASES)} passed")
-        return 1 if fails else 0
+def check(db, cases, key):
+    fails = 0
+    for q, want in cases.items():
+        try:
+            ql, query = q if isinstance(q, tuple) else ("lql", q)
+            res = lexq.run(db, query, limit=1000, ql=ql)
+            got = {r[key] for r in res["rows"]}
+            ok = got == want if isinstance(want, set) else False
+            detail = f"got {sorted(got)}"
+        except lexq.QueryError as e:
+            ok = isinstance(want, str) and want in str(e)
+            detail = f"error: {e}"
+        if not ok:
+            fails += 1
+            print(f"FAIL {q!r}: want {want!r}, {detail}")
+    return fails
 
+
+def check_pairs(db):
+    """count by two fields: values of one part are paired, not those of different parts"""
+    fails = 0
+    res = lexq.run(db, "lemma == naučit ; count by functor, forms")
+    got = {(a, b) for a, b, _ in res["rows"]}
+    functors = {r[0] for r in lexq.run(db, "lemma == naučit ; count by functor")["rows"]}
+    forms = {r[0] for r in lexq.run(db, "lemma == naučit ; count by forms")["rows"]}
+    if not got or len(got) >= len(functors) * len(forms) or res["part"] != "slot":
+        fails += 1
+        print(f"FAIL count by functor, forms: {res}")
+    for a, b, n in res["rows"]:
+        m = lexq.run(db, f'lemma == naučit AND slot[ functor == "{a}" AND forms == "{b}" ]')["total"]
+        if m != n:
+            fails += 1
+            print(f"FAIL pair {a}, {b}: {n} counted, {m} found")
+            break
+    return fails, 2
+
+
+def check_export(db):
+    """export registry: verdicts, well-formed output, refusals (DeriNet family: entries with links, no concepts)"""
+    import io
+    import xml.dom.minidom
+    import lexexport
+    fails = 0
+
+    def fail(msg):
+        nonlocal fails
+        fails += 1
+        print(f"FAIL export: {msg}")
+    name = lexexport.rec.resources(db)[0]["name"]
+    st = {"uri_base": "https://example.org/lex/"}
+    verdict = {f["id"]: f["verdict"] for f in lexexport.listing(db, name, st)["resources"][0]["formats"]}
+    if verdict.get("skos") != "no":
+        fail(f"skos on a store without concepts: {verdict.get('skos')}")
+    if verdict.get("lexjsonl") != "yes" or verdict.get("rdf") not in ("yes", "partly"):
+        fail(f"lexjsonl/rdf verdicts: {verdict}")
+    for fmt in ("lexjsonl", "rdf", "ontolex", "xdxf", "teilex0"):
+        if verdict.get(fmt) in ("no", "needs"):
+            continue
+        out = io.StringIO()
+        lexexport.export(db, name, fmt, out, st)
+        text = out.getvalue()
+        if not text.strip():
+            fail(f"{fmt} is empty")
+        if fmt in ("xdxf", "teilex0"):
+            try:
+                xml.dom.minidom.parseString(text.encode("utf-8"))
+            except Exception as e:     # noqa: BLE001
+                fail(f"xdxf not well-formed: {e}")
+        if fmt in ("rdf", "ontolex"):
+            try:
+                import rdflib
+                rdflib.Graph().parse(data=text, format="turtle")
+            except ImportError:
+                pass
+            except Exception as e:     # noqa: BLE001
+                fail(f"{fmt} not valid Turtle: {e}")
+    try:
+        lexexport.export(db, name, "skos", io.StringIO(), st)
+        fail("skos export of a store without concepts was not refused")
+    except lexexport.ExportError:
+        pass
+    return fails, 6
+
+
+def main():
+    files = sorted((HERE.parent / "examples").glob("*.lex.jsonl"))
+    deri = [f for f in files if f.name.startswith("derinet-")]
+    with tempfile.TemporaryDirectory() as tmp:
+        fails = 0
+        for name, src, cases, key in (("ex", [f for f in files if f not in deri], CASES, "id"),
+                                      ("deri", deri, DERI_CASES, "lemma")):
+            db_path = Path(tmp) / f"{name}.db"
+            subprocess.run([sys.executable, "-I", str(HERE / "lexstore.py"), str(db_path), *map(str, src)],
+                           check=True, capture_output=True)
+            fails += check(lexq.connect(db_path), cases, key)
+            if name == "ex":
+                pf, pn = check_pairs(lexq.connect(db_path))
+                fails += pf
+            if name == "deri":
+                f, k = check_export(lexq.connect(db_path))
+                fails, extra = fails + f, k
+        n = len(CASES) + len(DERI_CASES) + extra + pn
+        print(f"{n - fails}/{n} passed")
+        return 1 if fails else 0
 
 if __name__ == "__main__":
     sys.exit(main())

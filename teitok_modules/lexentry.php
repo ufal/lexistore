@@ -17,6 +17,7 @@ $skey = lx_store_key($stores);
 $uid = (int)($_GET['uid'] ?? 0);
 $q = (string)($_GET['q'] ?? '');
 $back = $q !== '' ? array('q' => $q, 'start' => (int)($_GET['start'] ?? 0)) : array();
+if ( $q !== '' && in_array($_GET['ql'] ?? '', array('dcql', 'lexcql'), true) ) $back['ql'] = $_GET['ql'];
 $browse = (string)($_GET['browse'] ?? '');    // the browse page we came from, as its query string
 if ( $browse !== '' ) { parse_str($browse, $bp); $bp = array_intersect_key($bp, array_flip(array('res', 'lang', 'at', 'per'))); $back = array('browse' => http_build_query($bp)); };
 // a view asked for in the URL (standard, or a view module's name): kept while stepping through entries

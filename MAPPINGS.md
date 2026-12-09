@@ -492,3 +492,53 @@ current lexicons, else from the copies.
 
 Query: `sense[ translation == opustit AND slot[ functor == EFF AND cs_functor == SUBS ] ]`,
 `pdtvallex[ lemma == opustit ]` (the pairs whose Czech frame belongs to *opustit*).
+
+## 13. DeriNet 2.x (`proto/derinet2lex.py`)
+
+DeriNet 2.3 (Olbrich et al., 2025, CC BY-NC-SA 4.0, http://hdl.handle.net/11234/1-5846; `dev/DeriNet 2.3.zip`):
+a network of Czech derivation and compounding, 1,042,751 lexemes in trees (derivational families). The
+DeriNet 2 TSV has ten columns per lexeme; blank lines separate the trees. Store: `teitok/lexicons/Lexicons/derinet.db`.
+
+| DeriNet | lexjsonl |
+|---|---|
+| LEMID (`učitel#NNM??-----A---?`) | entry id: stable across releases, unlike the tree.node ID; 23 repeated LEMIDs get `#2` |
+| LEMMA, POS | `lemma`, `lang` cs; `pos` for UD values, else `x_pos` (NeoCon, Affixoid: the fictitious roots `-agog-` of neoclassical compounds) |
+| FEATS | as they are: Gender, Animacy, Aspect, Poss, PossGender, NameType, Style, Loanword, ConjugClass, Fictitious |
+| SEGMENTATION | component units in order: `morph`, `x_type` R/D/I. R → `position` root; I → ending, `function` inflectional; D → derivational, `position` prefix before the first root, suffix after the last, interfix between roots |
+| PARENT_ID + PARENT_RELATION | link to the parent: `variant-of` for Type=Variant, else `derived-from`; Compounding has one `derived-from` per source (Sources=). On the entry: Type → `formation` (Derivation, Compounding, Conversion, Univerbisation, Variant), SemanticLabel → `semantic_label` (Possessive, Female, Aspect, Iterative, Diminutive) |
+| MISC | corpus_stats.absolute_count → `frequency` (a number), its other keys → `x_percentile`, `x_relative_frequency`, `x_sparsity` (since 2026-12-05); is_compound → `compound`; unmotivated → `unmotivated`; techlemma → `x_techlemma` where it differs; Etymology (ISO 639-3 languages) → etymology unit with `lang` |
+| OTHER_RELATIONS | empty in 2.3 |
+
+The whole row is `native`. Children are not stored: `^derived-from[ … ]` finds them through the index.
+Query: `derived-from[ lemma == učit ]` (the words formed directly from *učit*), `semantic_label == Diminutive AND
+derived-from[ pos is NOUN ]`, `morph[ position == prefix AND morph == pře ]`.
+
+Since 2026-12-05 the same reader also maps what UDer datasets add: other PARENT_RELATION keys (Rule, Process,
+Prefix, Suffix) → `x_<key>`; MISC `other_parents` ("id&Rule=…|id…", further bases) → `other-parent` links; any
+other MISC key → `x_<key>`.
+
+## 14. Universal Derivations 1.1 (`proto/uder2lex.py`)
+
+UDer 1.1 (Kyjánek, Žabokrtský, Vidra, Ševčíková 2021, http://hdl.handle.net/11234/1-3247;
+`repositories/UDer-1.1.tgz`): 31 harmonised word-formation networks in the DeriNet 2 format, read by
+`derinet2lex.convert()` (§13). Store: `teitok/lexicons/Lexicons/uder.db`, collection `uder-1.1`.
+
+- **Each dataset has its own licence** (UDer's licence table: CC BY-SA 3.0/4.0, CC BY-NC-SA 3.0/4.0,
+  CC BY-NC 4.0, OSL-1.1 for CatVar, Apache-2.0 for DErivBase.RU); it is in each resource header.
+- **Left out:** cs-DeriNet (DeriNet has its own store in a newer version, §13) and the three CELEX datasets
+  (de-GCelex, en-ECelex, nl-DCelex: build scripts only, CELEX itself is not free). 27 datasets, 20 languages,
+  1,775,490 lexemes.
+- Resource id `uder-1.1/<lang>-<name>`; `lang` from the folder name (sh → hbs); name and version as DeriSearch
+  gives them; description (Summary + Introduction) and citation (References) from each README.
+- Several datasets have no POS (the Etymological WordNets, DeriNet.ES, DeriNet.FA, Polish WFN): their LEMID is
+  just the lemma, so repeated lemmas get `#2` (DeriNet.FA: 7,622).
+- What the datasets add on top of the DeriNet format: DErivBase / DErivBase.RU `x_rule` (and `x_process`),
+  WFL `x_prefix` / `x_suffix`, Démonette `semantic_label` (RES+ACT, AGM …) and `x_suffix`, DerIvaTario
+  `x_segmentation` (its own analysis, a list), Golden Compound Analyses `x_dataset`.
+- **Word Formation Latin writes vowel length on homographs** as `a\"` (long) and `a\'` (short):
+  `acci\"do` (accīdo, "cut") against `acci\'do` (accĭdo, "fall"). `lemma` gets the vowels with macron / breve
+  (184 lemmas, NFC), the WFL spelling stays in `x_wfl_lemma`, and the entry id stays WFL's LEMID. The other
+  datasets have no such notation. `lemma ==/ignoreAccents accido` finds both (2026-12-05).
+- **Only cs-DeriNet has a segmentation**: the SEGMENTATION column is empty in the 27 datasets, so UDer
+  entries have no morphs (UniSegments has them for many of these languages).
+

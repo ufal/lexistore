@@ -1,6 +1,7 @@
 <?php
 // lexsearch (DRAFT): search page for lexicon stores, in the look of flexicorp.
-//   index.php?action=lexsearch[&store=KEY][&q=QUERY][&start=N][&per=N]   search and results
+//   index.php?action=lexsearch[&store=KEY][&q=QUERY][&ql=dcql][&start=N][&per=N]   search and results (ql: the query
+//                                                                        language, LQL or DCQL for derivational networks)
 //   index.php?action=lexsearch&tab=browse[&store=KEY][&res=R][&from=WORD|&after=PLACE|&before=PLACE][&uid=N]
 //                                                                        the headword list, page by page (uid: marked)
 //   index.php?action=lexsearch&tab=lexicons[&store=KEY][&res=ID]         the dictionaries of a store, or one (lexlist.inc.php)
@@ -20,15 +21,19 @@ if ( ($act == 'suggest' || $act == 'parse') && $spath !== '' ) {
 	if ( $act == 'suggest' ) {
 		$args = array('--suggest', (string)($_GET['field'] ?? ''), (string)($_GET['q'] ?? ''), '--limit', '12');
 		if ( preg_match('/^[a-z]+$/', (string)($_GET['kind'] ?? '')) ) array_push($args, '--kind', $_GET['kind']);
-	} else $args = array('--parse', (string)($_GET['q'] ?? ''));
+	} else $args = array('--parse', (string)($_GET['q'] ?? ''), '--ql', ($_GET['ql'] ?? '') === 'dcql' ? 'dcql' : 'lql');
 	print json_encode(lx_run($spath, $args, 20), JSON_UNESCAPED_UNICODE);
 	exit;
 };
 $tab = $_GET['tab'] ?? 'search';
-if ( !in_array($tab, array('search', 'browse', 'lexicons', 'help'), true) ) $tab = 'search';
+if ( !in_array($tab, array('search', 'browse', 'lexicons', 'export', 'help'), true) ) $tab = 'search';
 
 $tabs = array('Search' => lx_url(array('store' => $skey)), 'Browse' => lx_url(array('store' => $skey, 'tab' => 'browse')), 'Lexicons' => lx_url(array('store' => $skey, 'tab' => 'lexicons')),
 	'Help' => lx_url(array('store' => $skey, 'tab' => 'help')));
+// Export: only where an author has allowed a dictionary of this store to be exported (lexadmin)
+$export_on = false;
+if ( $skey !== '' ) { $st0 = lx_stats($stores[$skey]['path']); $i0 = lx_resinfo($stores[$skey], $st0); foreach ( ($st0['resources'] ?? array()) as $r0 ) { $e0 = lx_export_settings($stores[$skey], $r0['name'], $i0[$r0['name']] ?? array()); if ( $e0['allow'] && $e0['formats'] ) { $export_on = true; break; } } };
+if ( $export_on ) { $keepHelp = $tabs['Help']; unset($tabs['Help']); $tabs['Export'] = lx_url(array('store' => $skey, 'tab' => 'export')); $tabs['Help'] = $keepHelp; };
 if ( ($GLOBALS['user']['permissions'] ?? '') == 'admin' ) $tabs['Settings'] = lx_url(array('store' => $skey), 'lexadmin');    // administrators: how the dictionaries are shown
 $maintext .= lx_css() . "<div class='lx-shell'>"
 	. lx_toolbar('{%Lexicon search}', $stores, $skey, $tabs, ucfirst($tab), array('action' => 'lexsearch', 'tab' => $tab))
@@ -43,25 +48,61 @@ if ( $tab == 'lexicons' ) { require __DIR__ . '/lexlist.inc.php'; return; };
 
 if ( $tab == 'browse' ) { require __DIR__ . '/lexbrowse.inc.php'; return; };
 
+if ( $tab == 'export' ) { $store = $stores[$skey]; require __DIR__ . '/lexexport.inc.php'; return; };
+
 if ( $tab == 'help' ) {
 	$maintext .= "<section class='lx-panel lx-help'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Query syntax}</h2></div>
-	<p>Queries are written in LQL, the lexicon query language. A query finds entries. With no brackets it is LexCQL, and it means the same thing on a LexFCS endpoint. Brackets do what <code>within</code> does in CQL: the conditions inside them hold on one and the same part.</p><dl>
-	<dt><i>word</i></dt><dd>a word in the headword</dd>
-	<dt>lemma == <i>word</i></dt><dd>the exact value; <code>=</code> matches a word in the value and ignores case</dd>
+	<p>Queries are written in LQL, the lexicon query language. A query finds entries. Brackets do what <code>within</code> does in CQL: the conditions inside them hold on one and the same part.</p><dl>
+	<dt><i>word</i></dt><dd>the headword is this word; case is ignored</dd>
+	<dt>lemma = a*</dt><dd>without quotes, <code>*</code> and <code>?</code> are wildcards: headwords that start with a</dd>
+	<dt>lemma = &quot;a.*(t|ci)&quot;</dt><dd>in quotes, a regular expression over the whole value, with case; add <code>%c</code> to ignore case, <code>%d</code> to ignore accents</dd>
+	<dt>lemma == <i>word</i></dt><dd>exactly this string; nothing in it is special</dd>
+	<dt>definition = <i>word</i></dt><dd>in running text (definitions, examples, notes), and in <code>segmentation</code>, <code>=</code> looks for a word</dd>
 	<dt>pos is NOUN</dt><dd>a UD value</dd>
-	<dt>translation =/ignoreAccents <i>word</i></dt><dd>modifiers: <code>/ignoreAccents</code>, <code>/regexp</code>, <code>/lang=cs</code></dd>
+	<dt>translation =/ignoreAccents <i>word</i></dt><dd>modifiers: <code>/ignoreCase</code>, <code>/ignoreAccents</code>, <code>/lang=cs</code></dd>
 	<dt>form[ Case is Loc AND Number is Plur ]</dt><dd>one part meets every condition in the brackets. Parts are
 	<code>entry</code>, <code>sense</code>, <code>form</code>, <code>morph</code>, <code>example</code>, <code>translation</code>, <code>etymology</code>, <code>frame</code>, <code>slot</code>.
 	<code>entry[ … ]</code> is the entry's own values. <code>lemma</code> is always the headword</dd>
 	<dt>frame[ slot[ functor == ADDR ] ]</dt><dd>brackets nest</dd>
 	<dt>pos is VERB AND NOT frame[ slot[ functor == LOC ] ]</dt><dd>no such part</dd>
 	<dt>derived-from[ lemma == <i>word</i> ]</dt><dd>follows a link to another entry; <code>^derived-from[ … ]</code> follows it backwards</dd>
+	<dt>NOT pos = VERB &nbsp; pos != VERB</dt><dd>entries with no such value, also those without the field; <code>pos &lt;&gt; VERB</code> asks for another value. <code>NOT</code> stands before a clause, a part or <code>( … )</code></dd>
+	<dt>resource = vallex*</dt><dd>entries of one resource (dictionary) of a lexicon</dd>
+	<dt>*</dt><dd>every entry; <code>* ; count by pos</code> counts over the whole lexicon</dd>
 	<dt>pos is NOUN ; count by lang</dt><dd>counts the entries found per value of a field, or <code>; count by resource</code></dd>
-	</dl><p>{%Which fields, parts and links a lexicon has differs per lexicon: they are listed under Lexicons, and its own examples are on the Search tab.}</p></section></div></div>";
+	<dt>* ; count by aspect, pos</dt><dd>two fields: entries per pair of values; the two values of a slot or another part are paired within that part</dd>
+	<dt>frequency &gt; 1000</dt><dd>numeric comparison: <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code></dd>
+	<dt>^derived-from[ pos == NOUN ] AND ^derived-from[ pos == ADJ ]</dt><dd>two clauses on the same link or part match two different entries or parts</dd>
+	</dl>
+	<h2 class='lx-panel-title'>LexCQL</h2>
+	<p>{%LexCQL is the query language of CLARIN's federated search for lexicons: choose it next to the search box. There = finds a word in the value and ignores case, == is the exact value with * and ? as wildcards, and /regexp makes the term a regular expression. It has no brackets and no counts.}</p>
+	<h2 class='lx-panel-title'>DCQL</h2>
+	<p>{%Lexicons of derivations (DeriNet, Universal Derivations, UniSegments) can also be searched in DCQL, the query language of DeriSearch: choose DCQL next to the search box. The results show the same query in LQL.}</p><dl>
+	<dt><i>word</i> &nbsp; &quot;<i>regex</i>&quot;</dt><dd>the lemma is the word, or matches the regular expression (the whole lemma)</dd>
+	<dt>[lemma==&quot;učit&quot; pos==&quot;VERB&quot;]</dt><dd>one lexeme; <code>==</code> <code>!==</code> the exact value, <code>=</code> <code>!=</code> a regular expression, <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code> numbers; <code>and</code>, <code>or</code>, <code>not</code>, parentheses; <code>[]</code> any lexeme</dd>
+	<dt>[lemma==&quot;učit&quot;] [pos==&quot;NOUN&quot;]</dt><dd>a lexeme and one derived from it; the hit is the first lexeme</dd>
+	<dt>[] ([lemma=&quot;.*tel&quot;], [lemma=&quot;.*ní&quot;])</dt><dd>a lexeme with two different derived lexemes</dd>
+	<dt>[pos==&quot;NOUN&quot;] &lt;SemanticLabel==&quot;Diminutive&quot;&gt; [pos==&quot;NOUN&quot;]</dt><dd>the relation: <code>Type</code>, <code>SemanticLabel</code></dd>
+	<dt>feats/Gender, misc/corpus_stats/absolute_count</dt><dd>attributes as in DeriSearch</dd>
+	</dl><p>{%Which fields, parts and links a lexicon has differs per lexicon: they are listed under Lexicons, and its own examples are on the Search tab.}</p>
+	<h2 class='lx-panel-title'>{%Export}</h2>
+	<p>{%Where the Export tab is shown, the dictionaries can be downloaded in other formats. Only what fits a format is in the file; what has no place in it is left out, and nothing is guessed. Check the licence of a dictionary before you reuse a copy: a converted copy is an adaptation.}</p><dl>
+	<dt>lexjsonl</dt><dd>{%our own format: the complete dictionary, one record per line, as the lexicon stores it}</dd>
+	<dt>SKOS</dt><dd>{%concepts (classes, hierarchies) with labels, broader and narrower; for dictionaries that have concepts}</dd>
+	<dt>OntoLex-Lemon</dt><dd>{%entries, senses, forms and links as linked data (Turtle), for dictionaries with entries}</dd>
+	<dt>TEI Lex-0</dt><dd>{%entries as TEI XML: lemma, part of speech, senses with definitions and examples, valency frames as subcategorisation, cross-references}</dd>
+	<dt>XDXF</dt><dd>{%dictionary articles that dictionary programs can read: headword, part of speech, senses, translations, examples}</dd>
+	<dt>RDF</dt><dd>{%everything, in the export's own vocabulary (Turtle); not a shared standard}</dd>
+	</dl><p>{%The formats offered for a dictionary are those that fit it completely, and those its administrators have added. Administrators also see how each format fits and what is left out.}</p></section></div></div>";
 	return;
 }
 
 $q = (string)($_GET['q'] ?? '');
+// DCQL (DeriSearch's query language) is offered where the store has derivations to search
+$dcql_ok = in_array('derived-from', (array)($st['links'] ?? array()), true);
+$ql = (string)($_GET['ql'] ?? '');
+if ( $ql !== 'lexcql' && !($ql === 'dcql' && $dcql_ok) ) $ql = 'lql';
+$qlp = $ql != 'lql' ? array('ql' => $ql) : array();
 $start = max(0, (int)($_GET['start'] ?? 0));
 $per = (int)($_GET['per'] ?? 50); if ( !in_array($per, array(20, 50, 100, 200), true) ) $per = 50;
 // example queries: written per project (Resources/lex-example.txt, see lx_examples), shown with their explanation
@@ -69,7 +110,10 @@ $examples = lx_examples($skey);
 
 // the search panel
 $maintext .= "<section class='lx-panel'><div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Search}</h2>
-	<span class='lx-hint'><button type='button' class='lx-tab' id='lxb-toggle'>{%Query builder}</button> {%LQL} · <a href='" . lx_h($tabs['Help']) . "'>{%syntax}</a></span></div>
+	<span class='lx-hint'><button type='button' class='lx-tab' id='lxb-toggle'" . ($ql != 'lql' ? " hidden" : "") . ">{%Query builder}</button> "
+	. "<select name='ql' form='lx-form' title='{%Query language}'><option value='lql'>LQL</option><option value='lexcql'" . ($ql == 'lexcql' ? " selected" : "") . ">LexCQL</option>"
+	. ($dcql_ok ? "<option value='dcql'" . ($ql == 'dcql' ? " selected" : "") . ">DCQL</option>" : "") . "</select>"
+	. " · <a href='" . lx_h($tabs['Help']) . "'>{%syntax}</a></span></div>
 	<form method='get' action='index.php' id='lx-form'>
 	<input type='hidden' name='action' value='lexsearch'><input type='hidden' name='store' value='" . lx_h($skey) . "'>
 	<textarea name='q' rows='3' placeholder='" . lx_h($examples ? '{%e.g.} ' . preg_replace('/\s+/', ' ', $examples[0][1]) : '{%a word, or an LQL query}') . "'>" . lx_h($q) . "</textarea>
@@ -81,8 +125,8 @@ $maintext .= "</select></label><button type='submit' class='lx-btn'>{%Run search
 if ( $examples ) {
 	// open while nothing has been searched yet; a title runs the example, the query and note say what it does
 	$maintext .= "<details class='lx-examples'" . ($q === '' ? " open" : "") . "><summary>{%Examples} (" . count($examples) . ")</summary><ul>";
-	foreach ( $examples as $ex ) $maintext .= "<li><a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $ex[1]))) . "'>" . lx_h($ex[0]) . "</a>"
-		. " <code>" . lx_h($ex[1]) . "</code>" . ($ex[2] !== '' ? "<div class='lx-exnote'>" . lx_h($ex[2]) . "</div>" : "") . "</li>";
+	foreach ( $examples as $ex ) $maintext .= "<li><a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $ex[1]) + (($ex[3] ?? 'lql') != 'lql' ? array('ql' => $ex[3]) : array()))) . "'>" . lx_h($ex[0]) . "</a>"
+		. (($ex[3] ?? 'lql') != 'lql' ? " <span class='lx-hint'>" . ($ex[3] == 'dcql' ? "DCQL" : "LexCQL") . "</span>" : "") . " <code>" . lx_h($ex[1]) . "</code>" . ($ex[2] !== '' ? "<div class='lx-exnote'>" . lx_h($ex[2]) . "</div>" : "") . "</li>";
 	$maintext .= "</ul></details>";
 };
 if ( !isset($st['error']) && $st ) {
@@ -95,18 +139,20 @@ $sc = lx_schema($spath);
 $bjs = is_file(__DIR__ . '/lexsearch-builder.js') ? __DIR__ . '/lexsearch-builder.js' : dirname(__DIR__) . '/Scripts/lexsearch-builder.js';
 // field names as the dictionaries' people give them (display settings), for the builder
 // and what the fields and levels are called and what they are (display settings, per resource; the first one wins)
-$labels = array(); $descs = array(); $klabels = array(); $disp = lx_display($stores[$skey]);
+$labels = array(); $descs = array(); $klabels = array(); $hidden = array(); $disp = lx_display($stores[$skey]);
 $layers = array_merge(array($disp), array_values((array)($disp['resources'] ?? array())));
 foreach ( $layers as $d ) {
 	foreach ( (array)($d['fields'] ?? array()) as $f => $c ) {
 		if ( !isset($labels[$f]) && ($c['label'] ?? '') !== '' ) $labels[$f] = $c['label'];
 		if ( !isset($descs[$f]) && ($c['description'] ?? '') !== '' ) $descs[$f] = $c['description'];
+		if ( !empty($c['hide']) ) $hidden[$f] = true;
 	};
 	foreach ( (array)($d['kinds'] ?? array()) as $k => $c ) if ( !isset($klabels[$k]) ) $klabels[$k] = $c;
 };
 if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_LABELS = " . json_encode((object)$labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_DESC = " . json_encode((object)$descs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_HIDE = " . json_encode(array_keys($hidden), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_KINDS = " . json_encode((object)$klabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n"
 	. file_get_contents($bjs) . "</script>";
@@ -123,24 +169,49 @@ $maintext .= "</section>
 if ( $q === '' ) { $maintext .= "</div></div>"; return; };
 
 // the results panel
-$res = lx_run($spath, array($q, '--json', '--limit', (string)$per, '--offset', (string)$start));
+$res = lx_run($spath, array($q, '--json', '--limit', (string)$per, '--offset', (string)$start, '--ql', $ql));
 $maintext .= "<section class='lx-panel'>";
 if ( isset($res['error']) ) { $maintext .= "<div class='lx-err'>" . lx_h($res['error']) . "</div></section></div></div>"; return; };
 $secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span>";
+if ( isset($res['fields']) ) {    // two fields
+	require_once( __DIR__ . '/lexcount.inc.php' );
+	$base = trim(preg_replace('/;\s*count\s+by\s+[^;"]+$/i', '', $q));
+	$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Entries by} " . lx_h($res['count_by']) . "</h2>$secs</div>"
+		. lx_pair_table($res, $base,
+			function ( $f, $v ) use ( $rnames ) { $f = strtolower($f); return $f == 'resource' ? ($rnames[$v] ?? lx_resname(array(), $v)) : ($f == 'lang' ? lx_langname($v) : $v); },
+			function ( $cond ) use ( $skey, $base, $per ) { return lx_url(array('store' => $skey, 'q' => $base === '*' ? $cond : "($base) AND $cond", 'per' => $per)); })
+		. "</section></div></div>";
+	return;
+}
 if ( isset($res['count_by']) ) {
 	$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>{%Entries by} " . lx_h($res['count_by']) . "</h2>$secs</div>"
 		. "<table class='lx-tbl' style='width:auto'><tr><th>" . lx_h($res['count_by']) . "</th><th>{%entries}</th></tr>";
 	$cb = strtolower($res['count_by']);
+	// each value links to its entries: the query that was counted, with that value added
+	$base = trim(preg_replace('/;\s*count\s+by\s+\S+\s*$/i', '', $q));
 	foreach ( $res['rows'] as $r ) {
 		$v = $cb == 'resource' ? ($rnames[$r[0]] ?? lx_resname(array(), $r[0])) : ($cb == 'lang' ? lx_langname($r[0]) : $r[0]);
-		$maintext .= "<tr><td>" . lx_h($v) . "</td><td class='num'>" . number_format($r[1]) . "</td></tr>";
+		$cell = lx_h($v);
+		if ( (string)$r[0] !== '(none)' ) {
+			$cond = $res['count_by'] . ' == "' . addcslashes((string)$r[0], '\\"*?') . '"';
+			$cell = "<a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $base === '*' ? $cond : "($base) AND $cond", 'per' => $per))) . "'>$cell</a>";
+		};
+		$maintext .= "<tr><td>$cell</td><td class='num'>" . number_format($r[1]) . "</td></tr>";
 	};
-	$maintext .= "</table></section></div></div>";
+	$sum = array_sum(array_column($res['rows'], 1));
+	if ( isset($res['total']) ) $maintext .= "<tr style='border-top:2px solid #999;font-weight:600'><td>{%total entries}</td><td class='num'>" . number_format($res['total']) . "</td></tr>";
+	$maintext .= "</table>";
+	// why the rows need not add up to the total
+	if ( isset($res['total']) && $sum != $res['total'] ) $maintext .= "<p class='lx-hint'>" . (count($res['rows']) >= 50 ? "{%Only the 50 most frequent values are listed.} " : "")
+		. "{%The rows need not add up to the total: an entry without a value is in no row, and one with several values is in each of them.}</p>";
+	$maintext .= "</section></div></div>";
 	return;
 }
 $n = $res['total'];
 $maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>" . number_format($n) . " " . ($n == 1 ? "{%entry}" : "{%entries}") . "</h2>"
 	. "<span class='lx-hint'>" . ($n > $per ? ($start + 1) . "–" . min($n, $start + $per) : "") . "</span>$secs</div>";
+// a DCQL query in LQL: the same search, to read or to go on with in LQL
+if ( isset($res['lql']) ) $maintext .= "<p class='lx-hint'>{%In LQL}: <a href='" . lx_h(lx_url(array('store' => $skey, 'q' => $res['lql']))) . "'><code>" . lx_h($res['lql']) . "</code></a></p>";
 if ( $n > 0 ) {
 	// only the columns that have a value in some row
 	$cols = array('lemma' => '{%headword}', 'pos' => '{%part of speech}', 'lang' => '{%language}', 'segmentation' => '{%segmentation}', 'resource' => '{%resource}', 'id' => '{%id}');
@@ -155,7 +226,7 @@ if ( $n > 0 ) {
 		$maintext .= "<tr>";
 		foreach ( $cols as $c => $label ) {
 			$v = (string)($r[$c] ?? '');
-			if ( $c == 'lemma' ) $maintext .= "<td><a href='" . lx_h(lx_entry_url($skey, $r['uid'], array('q' => $q, 'start' => $start))) . "'>" . lx_h($v) . "</a></td>";
+			if ( $c == 'lemma' ) $maintext .= "<td><a href='" . lx_h(lx_entry_url($skey, $r['uid'], array('q' => $q, 'start' => $start) + $qlp)) . "'>" . lx_h($v) . "</a></td>";
 			elseif ( $c == 'segmentation' ) $maintext .= "<td class='mono'>" . lx_h($v) . "</td>";
 			elseif ( $c == 'id' ) $maintext .= "<td class='id'>" . lx_h($v) . "</td>";
 			elseif ( $c == 'resource' ) $maintext .= "<td>" . lx_h($rnames[$v] ?? lx_resname(array(), $v)) . "</td>";
@@ -165,8 +236,8 @@ if ( $n > 0 ) {
 		$maintext .= "</tr>";
 	};
 	$maintext .= "</table><div class='lx-pager'>";
-	if ( $start > 0 ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => max(0, $start - $per)))) . "'>← {%previous}</a>";
-	if ( $start + $per < $n ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => $start + $per))) . "'>{%next} →</a>";
+	if ( $start > 0 ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => max(0, $start - $per)) + $qlp)) . "'>← {%previous}</a>";
+	if ( $start + $per < $n ) $maintext .= "<a class='lx-tab' href='" . lx_h(lx_url(array('store' => $skey, 'q' => $q, 'per' => $per, 'start' => $start + $per) + $qlp)) . "'>{%next} →</a>";
 	$maintext .= "</div>";
 };
 $maintext .= "</section></div></div>";

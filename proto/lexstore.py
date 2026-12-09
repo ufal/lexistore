@@ -66,7 +66,7 @@ CREATE TABLE native(eid INTEGER PRIMARY KEY, native BLOB);
 INDEXES = """
 CREATE INDEX unit_lid ON unit(rid, lid);       -- for resolving links; dropped afterwards
 CREATE INDEX unit_kind ON unit(kind, uid);
-CREATE INDEX unit_rid ON unit(rid, kind);   -- resource-level fields (header props): the entries of some resources
+CREATE INDEX unit_kr ON unit(kind, rid);    -- entries per resource (--stats: 7 s → 0.1 s on UniSeg), and resource-level fields (header props)
 CREATE INDEX val_norm ON val(field, norm, eid, uid, kind, last);
 CREATE INDEX val_fold ON val(field, fold, eid, uid, kind, last) WHERE fold IS NOT NULL;
 CREATE INDEX val_eid ON val(eid, field);

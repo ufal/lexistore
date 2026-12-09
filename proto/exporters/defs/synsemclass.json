@@ -1,0 +1,55 @@
+{
+ "id": "synsemclass",
+ "description": "SynSemClass 5.x: classes, roles and hierarchy nodes are concepts (kind in x_kind); words are entries whose senses link to a class. Links to other lexicons that resolve in the same store become rdfs:seeAlso.",
+ "match": {
+  "mapping": [
+   "synsemclass-default"
+  ],
+  "resource": [
+   "synsemclass-*"
+  ]
+ },
+ "links": {
+  "role": "related",
+  "pdtvallex": "see-also",
+  "vallex": "see-also",
+  "engvallex": "see-also",
+  "czengvallex": "see-also",
+  "nomvallex": "see-also"
+ },
+ "concepts": {
+  "field": "x_kind",
+  "schemes": {
+   "class": "Verb classes",
+   "role": "Semantic roles",
+   "hierarchy": "Class hierarchy"
+  }
+ },
+ "formats": {
+  "skos": {
+   "props": {
+    "roles": "skos:scopeNote"
+   }
+  },
+  "ontolex": {
+   "props": {
+    "roles": "skos:scopeNote",
+    "functor": "lx:functor",
+    "role": "lx:role",
+    "x_arg": "lx:argument",
+    "x_form": "lx:form",
+    "x_spec": "lx:specification"
+   },
+   "links": {
+    "role": "lx:role"
+   }
+  },
+  "teilex0": {
+   "props": {
+    "slot.role": "role",
+    "slot.x_form": "form",
+    "slot.x_spec": "specification"
+   }
+  }
+ }
+}

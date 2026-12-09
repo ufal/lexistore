@@ -238,6 +238,8 @@ def build(path, quiet=False):
                      rlang[i], lrank[i], rlrank[i], linitial[i]) for i, r in enumerate(rows)))
     db.executemany("INSERT INTO hw_meta VALUES (?,?,?)", [(rid, None, m) for rid, m in meta.items()]
                    + [(None, lg, m) for lg, m in lmeta.items()] + [(None, None, gmethod)])
+    # stores built before the index existed: entries per resource (lexq --stats, every page) need it to be fast
+    db.execute("CREATE INDEX IF NOT EXISTS unit_kr ON unit(kind, rid)")
     db.executescript("""
       CREATE INDEX hw_r ON hw(rid, rank);
       CREATE INDEX hw_g ON hw(grank);

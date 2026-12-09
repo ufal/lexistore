@@ -18,6 +18,8 @@
 #   *.php  (not *-test.php)   -> SHARED/Sources/
 #   *.js, *.css               -> SHARED/Scripts/   (lexsearch.php reads lexsearch-builder.js from there)
 #   ../proto/lexq.py          -> SHARED/Sources/lexq.py
+#   ../proto/dcql.py          -> SHARED/Sources/dcql.py   (the DCQL front end lexq.py loads)
+#   ../proto/countby.py       -> SHARED/Sources/countby.py (count by two fields, loaded by lexq.py)
 #   *.html                    -> SHARED/Pages/     (help pages)
 #
 # Re-running upgrades in place. A manifest (SHARED/Resources/lex-teitok.json)
@@ -81,7 +83,7 @@ my $repo = dirname($src);
 
 # ── the LexFCS side for FQS: lexfcs.py + lexq.py, world-readable (FQS runs them as its own user) ──
 sub fqs_install {
-	my @files = qw(lexfcs.py lexq.py);
+	my @files = qw(lexfcs.py lexq.py dcql.py countby.py);
 	for my $f ( @files ) { die "install-lex.pl: $repo/proto/$f is missing\n" unless -f "$repo/proto/$f"; }
 	my @done;
 	for my $f ( @files ) {
@@ -168,6 +170,16 @@ for my $f ( sort readdir $dh ) {
 }
 closedir $dh;
 push @plan, [ '../proto/lexq.py', 'Sources/lexq.py' ] if -f "$src/../proto/lexq.py";
+push @plan, [ '../proto/countby.py', 'Sources/countby.py' ] if -f "$src/../proto/countby.py";    # lexq: count by two fields
+push @plan, [ '../proto/dcql.py', 'Sources/dcql.py' ] if -f "$src/../proto/dcql.py";    # lexq --ql dcql imports it from its own folder
+# the export program and its formats and definitions (the Export tab): next to lexq.py
+push @plan, [ '../proto/lexexport.py', 'Sources/lexexport.py' ] if -f "$src/../proto/lexexport.py";
+for my $sub ( '', '/defs' ) {
+	my $d = "$src/../proto/exporters$sub";
+	opendir(my $eh, $d) or next;
+	for my $f ( sort readdir $eh ) { push @plan, [ "../proto/exporters$sub/$f", "Sources/exporters$sub/$f" ] if $f =~ /\.(py|json)$/ && -f "$d/$f"; }
+	closedir $eh;
+}
 die "install-lex.pl: nothing to install in $src\n" unless @plan;
 
 sub sha { my $p = shift; return '' unless -f $p; return Digest::SHA->new(256)->addfile($p, 'b')->hexdigest; }
