@@ -176,6 +176,18 @@ def check(db, cases, key):
     return fails
 
 
+def check_letters():
+    """letters(F): digits count, spaces and hyphens do not"""
+    fails = 0
+    for rel, value, term, want in (("<=", "BE850", "butterfly", 0), ("<=", "butter", "butterfly", 1), ("<=", "but-ter fly", "butterfly", 1),
+                                   ("==", "listen", "SILENT", 1), (">=", "résumé", "emu", 1), ("==", "a1", "a", 0)):
+        got = lexq._lxletters(rel, value, term)
+        if got != want:
+            fails += 1
+            print(f"FAIL letters {value!r} {rel} {term!r}: {got}")
+    return fails, 6
+
+
 def check_list(db):
     """; list KIND: the parts that matched"""
     fails = 0
@@ -184,7 +196,21 @@ def check_list(db):
         if res.get("list") is None or res["total"] != want or len(res["rows"]) != want:
             fails += 1
             print(f"FAIL {q}: {res.get('total')} {res.get('list')}, wanted {want}")
-    return fails, 3
+    for q, want in (("* ; sort by length(lemma)", ["l-a", "vx-ucit", "light#NOUN", "učitel#NOUN", "light bulb#NOUN"]),
+                    ("* ; sort by length(lemma) desc", ["light bulb#NOUN", "učitel#NOUN", "light#NOUN", "vx-ucit", "l-a"]),
+                    ("* ; sort by lemma", ["l-a", "light#NOUN", "light bulb#NOUN", "vx-ucit", "učitel#NOUN"]),
+                    ("example[ text = light ] ; list example ; sort by lemma desc", ["light#NOUN/s1/x1", "light#NOUN/s2/x1"])):
+        got = [r.get("id") or r["entry"]["id"] for r in lexq.run(db, q)["rows"]]
+        if got != want:
+            fails += 1
+            print(f"FAIL {q}: {got}")
+    try:
+        lexq.run(db, "* ; count by pos ; sort by lemma")
+        fails += 1
+        print("FAIL count by with sort by should be an error")
+    except lexq.QueryError:
+        pass
+    return fails, 8
 
 
 def check_pairs(db):
@@ -294,7 +320,8 @@ def main():
             if name == "ex":
                 pf, pn = check_pairs(lexq.connect(db_path))
                 lf, ln = check_list(lexq.connect(db_path))
-                fails, pn = fails + pf + lf, pn + ln
+                xf, xn = check_letters()
+                fails, pn = fails + pf + lf + xf, pn + ln + xn
             if name == "deri":
                 f, k = check_export(lexq.connect(db_path))
                 fails, extra = fails + f, k

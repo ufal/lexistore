@@ -542,3 +542,27 @@ UDer 1.1 (Kyjánek, Žabokrtský, Vidra, Ševčíková 2021, http://hdl.handle.n
 - **Only cs-DeriNet has a segmentation**: the SEGMENTATION column is empty in the 27 datasets, so UDer
   entries have no morphs (UniSegments has them for many of these languages).
 
+
+## 15. Sinemorph (`proto/sinemorph2lex.py`)
+
+Sinemorph: a Neo4j graph (Aura) of Chinese words (205,777) and morphemes (12,687) with 483k edges. Provenance and licence
+are not given, so the store is **local only** (not in `teitok/lexicons`); the lexjsonl and `sinemorph.db` are in
+`corpus-projects/sinemorph/`. The reader takes five JSON files exported from Neo4j with Cypher (words, morphemes, and the
+edges per type; the 100k row limit of Aura Workspace needs `contains_morph` in one export of 376,723 rows or batches).
+
+| Sinemorph | lexjsonl |
+|---|---|
+| `:word`, `:morpheme` | entries. `word_id` and `morpheme_id` collide in 6,070 cases, so ids are `w:<word_id>`, `m:<morpheme_id>`; the 66 words without a `word_id` (abbreviations and their full forms) are `w:<headword>`. `entry_type` = word \| morpheme |
+| `headword`, `morph` (+ `headword_simp`, `morph_simp`) | `lemma`; a list when the simplified form differs |
+| `pinyin` | `transcription` (a list for "di1 / di2 / di4"); the placeholder `#AMBIGUOUS` is left out |
+| `main_pos` | `pos` where UD; `#AMBIGUOUS` left out (34,822 umbrella entries) |
+| `is_ambiguous` | `ambiguous` |
+| other properties | `x_freq_ppm`, `x_pos_weight`, `x_pos_distrib`, `x_is_bound`, `x_bound_type`, … |
+| `contains_morph` | component units of the word in `position` order, each with a `morpheme` link; `morpheme_type` → `position` (bound_root → root, kept in `x_morpheme_type`) |
+| `combines_into` | the other way round: the target morpheme gets the source morphemes as components |
+| `derived_from`, `compound_of`, `abbreviation_of`, `word_ambiguity`, `pos_ambiguity`, `morph_ambiguity` | links `derived-from` … from the source entry; the edge's own properties on the source entry as `x_affix`, `x_rule_reason`, … (one such edge per word in the data) |
+
+Not kept: `compound` and `base` on the edges (they repeat the two headwords) and `pos`/`weight` on `pos_ambiguity`
+(they repeat the target word's `main_pos` and `pos_weight`; checked on all 80,029). The `#AMBIGUOUS` entries are
+umbrellas whose readings are the targets of `word-ambiguity` / `pos-ambiguity` / `morph-ambiguity`.
+Query: `morpheme[ lemma == 本 ] AND pos is NOUN`, `derived-from[ lemma == 我 ]`.

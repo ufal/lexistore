@@ -50,6 +50,7 @@ Language (QUERY-SPEC.md):
 import difflib
 import fnmatch
 import importlib
+import functools
 from collections import Counter
 import json
 import os
@@ -568,7 +569,7 @@ class Compiler:
         if mods.get("calc") == "length":
             return self.calc_cond(f"{v}.value", rel, term)
         if mods.get("calc") == "letters":
-            return self.letters_cond(f"{v}.value", rel, term)
+            return self.letters_cond(f"{v}.norm", rel, term)     # the folded value, from the covering index
         if mods.get("ref"):
             return self.ref_cond(f"{v}.value", rel, mods, False)
         if rel in NUMREL:
@@ -647,7 +648,10 @@ class Compiler:
     def letters_cond(self, tv, rel, term):
         """letters(F) REL LETTERS: the letters of the value as a multiset (accents and case folded): >= has at least
         these (contains), <= can be made from these (within; a ? is a blank), == is an anagram (=)"""
-        return f"lxletters({self.p(rel)}, {tv}, {self.p(term)})"
+        need = len(_letters(term)[1])
+        # a value is at least as long as its letters (cheap, from the index), so shorter ones are not looked at
+        short = f"length({tv}) >= {need} AND " if rel in ("==", ">=") and need and "?" not in term else ""
+        return f"{short}lxletters({self.p(rel)}, {tv}, {self.p(term)})"
 
     def count_cond(self, c, mods, rel, term, kind):
         """count(PART) REL N: the parts (or links) of that kind inside the unit C"""
@@ -815,6 +819,8 @@ class Compiler:
         if op == "ALL":
             return INF
         _, index, rel, mods, term = node
+        if mods.get("calc") == "length" and rel != "<>":
+            return CAP - 1      # a scan of one field, cheap per row: drives before the costlier conditions
         if mods.get("ref") or mods.get("calc") or mods.get("regexp") or rel == "<>" or rel in NUMREL or term.startswith(("*", "?")):
             return INF
         total = 0
@@ -1165,22 +1171,25 @@ def _tokre(arg, value):
     return 1 if any(rx.search(t) for t in re.findall(r"\w+", value)) else 0
 
 
+@functools.lru_cache(maxsize=1 << 18)
 def _letters(s):
-    return Counter(ch for ch in fold(s) if ch.isalpha())
+    """(letters as a multiset, the sorted letters) of a value; remembered, as a store repeats its values"""
+    letters = [ch for ch in fold(s) if ch.isalnum()]
+    return Counter(letters), "".join(sorted(letters))
 
 
 def _lxletters(rel, value, term):
     """the letters of VALUE against the letters of TERM, as multisets (see Compiler.letters_cond)"""
     if value is None:
         return 0
-    have, want = _letters(value), _letters(term)
-    blanks = term.count("?")
+    have, hs = _letters(value)
+    want, ws = _letters(term)
     if rel == "==":
-        return 1 if have == want and not blanks else 0
+        return 1 if hs == ws and "?" not in term else 0
     if rel == ">=":
-        return 1 if all(have[c] >= n for c, n in want.items()) else 0
+        return 1 if len(hs) >= len(ws) and all(have[c] >= n for c, n in want.items()) else 0
     if rel == "<=":
-        return 1 if sum(max(0, n - want[c]) for c, n in have.items()) <= blanks else 0
+        return 1 if sum(max(0, n - want[c]) for c, n in have.items()) <= term.count("?") else 0
     return 0
 
 
@@ -1284,6 +1293,22 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
     params = c.params
     if show_sql:
         print(s, params, file=sys.stderr)
+    sort = None
+    if cmd and ";" in cmd or cmd and cmd[0].lower() == "sort":     # several commands: ; list sense ; sort by …
+        rest, sort = [], None
+        group = []
+        for w in list(cmd) + [";"]:
+            if w == ";":
+                if group and group[0].lower() == "sort":
+                    sort = sort_keys(group)
+                elif group:
+                    rest = group
+                group = []
+            else:
+                group.append(w)
+        cmd = rest or None
+        if sort and cmd and cmd[0].lower() == "count":
+            raise QueryError("; sort by orders a list of entries (or of parts with ; list): counts are in order already")
     listing = None
     if cmd and cmd[0].lower() == "list":      # ; list KIND: the parts that matched, not their entries
         if len(cmd) != 2:
@@ -1367,14 +1392,25 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
     if resources:    # only entries of these resources (names)
         rids = [r[0] for r in db.execute(f"SELECT rid FROM resource WHERE name IN ({','.join('?' * len(resources))})", list(resources))]
         s = f"SELECT id FROM ({s}) WHERE id IN (SELECT uid FROM unit WHERE kind = 'entry' AND rid IN ({','.join(str(r) for r in rids) or 'NULL'}))"
+    order = sort_sql(db, meta, c, sort, "e.uid") if sort else None
     if listing:
-        return list_parts(db, c, tree, listing, s, everything, limit, offset, t0)
-    if everything and not resources:    # one page of entries and their number, not the list of all of them
+        return list_parts(db, c, tree, listing, s, everything, limit, offset, t0, sort)
+    if everything and not resources and not sort:    # one page of entries and their number, not the list of all of them
         total = db.execute("SELECT count(*) FROM unit WHERE kind = 'entry'").fetchone()[0]
         page = [r[0] for r in db.execute("SELECT uid FROM unit WHERE kind = 'entry' ORDER BY uid LIMIT ? OFFSET ?",
                                          (int(limit), int(offset)))]
     else:
-        ids = [r[0] for r in db.execute(f"SELECT DISTINCT id FROM ({s}) ORDER BY id", params)]
+        if sort:       # the matches are found once, then ordered (a temporary table: the store is read-only)
+            found = [r[0] for r in db.execute(f"SELECT DISTINCT id FROM ({s})", params)]
+            if len(found) > SORT_MAX:
+                raise QueryError(f"{len(found):,} entries match: ; sort by needs at most {SORT_MAX:,}; narrow the query first", "unsupported")
+            db.execute("CREATE TEMP TABLE IF NOT EXISTS sortids(id INTEGER PRIMARY KEY)")
+            db.execute("DELETE FROM sortids")
+            db.executemany("INSERT INTO sortids VALUES (?)", [(i,) for i in found])
+            ids = [r[0] for r in db.execute(f"{order[2]}SELECT e.uid FROM unit e WHERE e.uid IN (SELECT id FROM sortids)"
+                                            f" ORDER BY {order[0]}, e.uid", order[1])]
+        else:
+            ids = [r[0] for r in db.execute(f"SELECT DISTINCT id FROM ({s}) ORDER BY id", params)]
         total, page = len(ids), ids[int(offset):int(offset) + int(limit)]
     rows = [entry_row(db, uid) for uid in page]
     out = {"total": total, "rows": rows, "seconds": time.time() - t0}
@@ -1386,6 +1422,64 @@ def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql")
 
 def cmd_word(w):
     return w
+
+
+SORT_MAX = 200_000
+
+
+def _tight(text):
+    """length ( lemma ) , lemma → length(lemma),lemma"""
+    return re.sub(r"\s*,\s*", ",", re.sub(r"\s*\)", ")", re.sub(r"\(\s*", "(", re.sub(r"(\w)\s+\(", r"\1(", text))))
+
+
+def sort_keys(words):
+    """`sort by KEY [desc], …` as [(key, descending)]; a key is a field, resource, length(F) or count(PART)"""
+    text = _tight(" ".join(words[2:] if words[:2] == ["sort", "by"] or [w.lower() for w in words[:2]] == ["sort", "by"] else words[1:]))
+    keys = []
+    for part in text.split(","):
+        bits = part.split()
+        if not bits:
+            continue
+        desc = len(bits) > 1 and bits[-1].lower() in ("asc", "desc")
+        d = bits[-1].lower() == "desc" if desc else False
+        keys.append((" ".join(bits[:-1] if desc else bits), d))
+    if not keys:
+        raise QueryError("sort by what? ; sort by lemma, ; sort by length(lemma) desc")
+    return keys
+
+
+def sort_sql(db, meta, c, keys, eid):
+    """ORDER BY terms for entries (their uid is EID): (sql, params). lemma follows the headword list's order for
+    the language; another field its folded value; length(F), count(PART), resource as numbers or names"""
+    terms, params, withs = [], {}, []
+    for i, (key, desc) in enumerate(keys):
+        k = key.lower()
+        m = CALC.match(k)
+        p = f"sk{i}"
+        if m and m[1].lower() == "length":
+            params[p] = m[2].strip()
+            expr = f"(SELECT min(length(value)) FROM val WHERE eid = {eid} AND field = :{p})"
+        elif m and m[1].lower() == "count":
+            arg = m[2].strip()
+            if arg not in meta.kinds:
+                raise QueryError(f"sort by {key}: no such part; known: {', '.join(sorted(meta.kinds))}")
+            params[p] = arg
+            withs.append(f"cnt{i}(k, n) AS MATERIALIZED (SELECT eid, count(*) FROM unit WHERE kind = :{p} GROUP BY eid)")
+            expr = f"coalesce((SELECT n FROM cnt{i} WHERE k = {eid}), 0)"
+        elif m:
+            raise QueryError(f"sort by {key}: sort by length(F) or count(PART)")
+        elif k == "resource":
+            expr = f"(SELECT r.name FROM unit u JOIN resource r ON r.rid = u.rid WHERE u.uid = {eid})"
+        elif k == "lemma" and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'hw'").fetchone():
+            expr = f"(SELECT min(grank) FROM hw WHERE hw.eid = {eid})"
+        else:
+            src = c.resolve(key)
+            if src[0][0] != "prop" or src[0][1] is None:
+                raise QueryError(f"sort by needs a field, resource, length(F) or count(PART), not {key!r}")
+            params[p] = src[0][1]
+            expr = f"(SELECT min(norm) FROM val WHERE eid = {eid} AND field = :{p})"
+        terms.append(f"{expr} IS NULL, {expr} {'DESC' if desc else 'ASC'}")
+    return ", ".join(terms), params, ("WITH " + ", ".join(withs) + " ") if withs else ""
 
 
 def _list_sources(node, kind, via=()):
@@ -1403,7 +1497,7 @@ def _list_sources(node, kind, via=()):
     return []
 
 
-def list_parts(db, c, tree, kind, s, everything, limit, offset, t0):
+def list_parts(db, c, tree, kind, s, everything, limit, offset, t0, sort=None):
     """`; list KIND`: the parts of that kind that the query's brackets matched (every one in the matching entries
     where it has no bracket of that kind), each with the entry it belongs to"""
     sources = [] if tree == ["ALL"] else _list_sources(tree, kind)
@@ -1422,8 +1516,11 @@ def list_parts(db, c, tree, kind, s, everything, limit, offset, t0):
     if sets:
         where += " AND u.uid IN (" + " UNION ".join(f"SELECT id FROM ({x})" for x in sets) + ")"
     total = db.execute(f"SELECT count(*) FROM unit u WHERE {where}", c.params).fetchone()[0]
-    page = db.execute(f"SELECT u.uid, u.eid, u.lid, u.n FROM unit u WHERE {where} ORDER BY u.uid LIMIT :lim OFFSET :off",
-                      {**c.params, "lim": int(limit), "off": int(offset)}).fetchall()
+    order, oparams, ow = (sort_sql(db, meta_of(db), c, sort, "u.eid") if sort else ("", {}, ""))
+    if sort and total > SORT_MAX:
+        raise QueryError(f"{total:,} parts match: ; sort by needs at most {SORT_MAX:,}; narrow the query first", "unsupported")
+    page = db.execute(f"{ow}SELECT u.uid, u.eid, u.lid, u.n FROM unit u WHERE {where} ORDER BY {order + ', ' if order else ''}u.uid"
+                      f" LIMIT :lim OFFSET :off", {**c.params, **oparams, "lim": int(limit), "off": int(offset)}).fetchall()
     rows = []
     for uid, eid, lid, n in page:
         row = {"uid": uid, "kind": kind, "id": lid, "n": n, "entry": entry_row(db, eid), "props": {}, "texts": []}

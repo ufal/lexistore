@@ -70,6 +70,7 @@ if ( $tab == 'help' ) {
 	<dt>sense[ definition = *@lemma* ]</dt><dd><code>@name</code> is the value of another field of the enclosing unit (here the entry's lemma); in quotes <code>&quot;@name&quot;</code> is the plain text</dd>
 	<dt>length(lemma) = 8 &nbsp; count(sense) &gt;= 3</dt><dd>computed numbers: the length of a value, the number of parts (<code>count(example)</code>) or links (<code>count(^see)</code>); also <code>; count by length(lemma)</code></dd>
 	<dt>length(lemma) = 8 &amp; letters(lemma) contains eert</dt><dd>word games: <code>contains</code> has at least these letters, <code>within</code> can be made from these (a <code>?</code> is a blank), <code>=</code> is an anagram</dd>
+	<dt>length(lemma) &gt; 3 ; sort by length(lemma) desc, lemma</dt><dd>orders the results by one or more keys (a field, <code>lemma</code>, <code>resource</code>, <code>length(F)</code>, <code>count(PART)</code>), <code>desc</code> reverses a key</dd>
 	<dt>example[ text = kind ] ; list example</dt><dd>shows the parts that matched (here the example sentences, each with its entry) instead of the entries; <code>list sense</code>, <code>list etymology</code> …</dd>
 	<dt>has definition &nbsp; NOT has etymology</dt><dd>the entry has a value of that field, or a part (<code>has sense</code>, <code>has example</code>) or a link (<code>has derived-from</code>, <code>has ^see</code>)</dd>
 	<dt>NOT pos = VERB &nbsp; pos != VERB</dt><dd>entries with no such value, also those without the field; <code>pos &lt;&gt; VERB</code> asks for another value. <code>NOT</code> stands before a clause, a part or <code>( … )</code></dd>
@@ -178,7 +179,14 @@ if ( $q === '' ) { $maintext .= "</div></div>"; return; };
 $res = lx_run($spath, array($q, '--json', '--limit', (string)$per, '--offset', (string)$start, '--ql', $ql));
 $maintext .= "<section class='lx-panel'>";
 if ( isset($res['error']) ) { $maintext .= "<div class='lx-err'>" . lx_h($res['error']) . "</div></section></div></div>"; return; };
-$secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span>";
+// share link: the page's whole state (store, query, language, page size, position) in one URL that reproduces this result
+$share = lx_url(array('store' => $skey, 'q' => $q) + $qlp + ($per != 50 ? array('per' => $per) : array()) + ($start > 0 ? array('start' => $start) : array()));
+$secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span> "
+	. "<button type='button' class='lx-tab lx-share' data-url='" . lx_h($share) . "' title='{%Copy a link to this search}'>{%Share link}</button>"
+	. "<script>(function(){ document.querySelectorAll('.lx-share').forEach(function(b){ if ( b.dataset.on ) return; b.dataset.on = 1; b.addEventListener('click', function(){"
+	. " var u = new URL(b.dataset.url, window.location.href).href, t = b.textContent;"
+	. " var done = function(){ b.textContent = '✓ ' + t; setTimeout(function(){ b.textContent = t; }, 2000); };"
+	. " if ( navigator.clipboard && navigator.clipboard.writeText ) navigator.clipboard.writeText(u).then(done, function(){ window.prompt(t, u); }); else window.prompt(t, u); }); }); })();</script>";
 if ( isset($res['list']) ) {    // ; list KIND: the parts that matched, each with its entry
 	$n = $res['total']; $kn = lx_h($res['list']);
 	$maintext .= "<div class='lx-panel-title-row'><h2 class='lx-panel-title'>" . number_format($n) . " $kn" . ($n == 1 ? "" : "s") . "</h2>"

@@ -121,12 +121,15 @@ function lxv_wordlink ( $skey, $uid, $word, $class = '' ) {
 
 // ── morphs ──
 function lxv_position ( $p ) { return $p['position'] ?? ($p['function'] ?? ''); }
-function lxv_morphbar ( $comps ) {
+function lxv_morphbar ( $comps, $skey = '' ) {
 	$o = "<div class='lxv-bar'>";
 	foreach ( $comps as $c ) {
 		$p = $c['props']; $pos = lxv_position($p); $label = $pos !== '' ? $pos : ($p['x_type'] ?? '');
+		$m = lx_h(lxv_val($p['morph'] ?? '?'));
+		// a component that links to an entry of its own (a word's morphemes): the morph opens that entry
+		foreach ( (array)($c['links'] ?? array()) as $l ) if ( !empty($l['target']) && $skey !== '' ) { $m = "<a href='" . lx_h(lxv_entry_url($skey, $l['target'])) . "'>$m</a>"; break; };
 		$o .= "<span class='lxv-seg p-" . lx_h($pos !== '' ? $pos : 'x') . "' title='" . lx_h(lxv_val($p['morpheme'] ?? '')) . "'><b>"
-			. lx_h(lxv_val($p['morph'] ?? '?')) . "</b><small>" . lx_h($label !== '' ? $label : ' ') . "</small></span>";
+			. $m . "</b><small>" . lx_h($label !== '' ? $label : ' ') . "</small></span>";
 	};
 	return $o . "</div>";
 }
@@ -492,7 +495,7 @@ function lxv_entry ( $e, $skey, $technical, $raw = true, $more = '' ) {
 	$kinds = array();
 	foreach ( $e['units'] as $u ) $kinds[$u['kind']][] = $u;
 
-	if ( !empty($kinds['component']) ) $o .= "<h3>{%Structure}</h3>" . lxv_morphbar($kinds['component']);
+	if ( !empty($kinds['component']) ) $o .= "<h3>{%Structure}</h3>" . lxv_morphbar($kinds['component'], $skey);
 	$senses = $kinds['sense'] ?? array();
 	if ( $senses || !empty($kinds['translation']) || !empty($kinds['example']) ) {
 		$o .= "<h3>" . ($senses ? "{%Senses}" : "{%Meaning}") . "</h3>";
