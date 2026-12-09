@@ -92,6 +92,13 @@ CASES = {
     "count(sense) >= 2": {"l-a", "light#NOUN", "vx-ucit"},
     "count(example) = 0": {"light bulb#NOUN", "učitel#NOUN"},
     "sense[ length(definition) > 20 ]": {"vx-ucit"},
+    "letters(lemma) = thgil": {"light#NOUN"},                       # anagram
+    "letters(lemma) = ucitel": {"učitel#NOUN"},                      # accents folded
+    "letters(lemma) contains lg": {"light#NOUN", "light bulb#NOUN"},        # has at least these letters
+    "letters(lemma) within lightbulb": {"light#NOUN", "light bulb#NOUN"}, # can be made from these
+    "letters(lemma) >= lg": "compares letters",
+    "NOT letters(lemma) contains lg": {"l-a", "vx-ucit", "učitel#NOUN"},
+    "letters(lemma) != thgil & length(lemma) = 5": set(),
     "length(lemma) = x": "needs a number",
     "count(nothing) = 1": "no such part",
     ("lexcql", "length(lemma) = 5"): "unexpected",

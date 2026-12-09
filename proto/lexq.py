@@ -94,7 +94,7 @@ def fold(s):
 
 
 # ── lexer ──────────────────────────────────────────────────────────────
-CALC = re.compile(r"(length|count)\(\s*([^()\s]+)\s*\)$", re.I)     # computed values: length(lemma), count(sense)
+CALC = re.compile(r"(length|count|letters)\(\s*([^()\s]+)\s*\)$", re.I)     # computed values: length(lemma), count(sense)
 REF = re.compile(r"([*?]*)@([A-Za-z_][\w-]*)([*?]*)$")    # @name, with wildcards round it: a reference to a field
 CQL_OPS = {"&": "AND", "|": "OR", "!": "NOT"}     # CQL's own spelling, standalone, in LQL (not in LexCQL)
 TOKEN = re.compile(r'\s*(?:(?P<q>"(?:\\.|[^"\\])*")|(?P<sym>==|!=|<>|<=|>=|[()\[\];/=<>])|(?P<w>(?:[^\s()\[\];/=<>"!]|!(?!=))+))')
@@ -286,15 +286,24 @@ class Parser:
         self.expect(")")
         shown = f"{fn}({arg})"
         kind, rel = self.take()
-        if kind != "sym" or rel not in self.RELS:
+        if fn == "letters":     # contains / within / = (an anagram); the operators of a number mean nothing here
+            word = rel.lower() if kind == "word" and rel else rel
+            if word not in ("contains", "within", "=", "==", "!=", "<>"):
+                raise QueryError(f"{shown} compares letters: {shown} contains eert (has at least these), "
+                                 f"{shown} within aeprst? (can be made from these), {shown} = listen (an anagram)")
+            rel = {"contains": ">=", "within": "<="}.get(word, word)
+        elif kind != "sym" or rel not in self.RELS:
             raise QueryError(f"{shown} is a number: compare it, {shown} >= 3")
         tt, term = self.take()
-        if tt not in ("word", "term") or not NUMBER.fullmatch(term or ""):
+        if fn == "letters":
+            if tt not in ("word", "term") or not term:
+                raise QueryError(f"{shown} {rel} needs letters, found {term!r}", "relation")
+        elif tt not in ("word", "term") or not NUMBER.fullmatch(term or ""):
             raise QueryError(f"{shown} {rel} needs a number, found {term!r}", "relation")
         if self.raw:
             return ("SEARCH", shown, rel, {}, term, False)
-        negated = rel == "!="
-        rel = "==" if rel in ("=", "!=") else rel
+        negated = rel in ("!=", "<>") and fn == "letters" or rel == "!="
+        rel = "==" if rel in ("=", "!=") or (rel == "<>" and fn == "letters") else rel
         node = ("SEARCH", arg, rel, {"calc": fn}, term)
         return ("NOTPART", node) if negated else node
 
@@ -392,7 +401,7 @@ class Parser:
             raise QueryError(f"expected a search term, found {v!r}")
         nt, nv = self.peek()
         rel = None
-        if self.running and typ == "word" and v.lower() in ("length", "count") and (nt, nv) == ("sym", "("):
+        if self.running and typ == "word" and v.lower() in ("length", "count", "letters") and (nt, nv) == ("sym", "("):
             return self.computed(v.lower())
         if typ == "word" and ((nt == "sym" and nv in self.RELS) or (nt == "word" and nv.lower() == "is")):
             index = v
@@ -558,6 +567,8 @@ class Compiler:
     def val_match(self, v, rel, mods, term, correlated):
         if mods.get("calc") == "length":
             return self.calc_cond(f"{v}.value", rel, term)
+        if mods.get("calc") == "letters":
+            return self.letters_cond(f"{v}.value", rel, term)
         if mods.get("ref"):
             return self.ref_cond(f"{v}.value", rel, mods, False)
         if rel in NUMREL:
@@ -633,6 +644,11 @@ class Compiler:
         op = {"==": "=", "=": "="}.get(rel, rel)
         return f"length({tv}) {op} {self.p(float(term))}"
 
+    def letters_cond(self, tv, rel, term):
+        """letters(F) REL LETTERS: the letters of the value as a multiset (accents and case folded): >= has at least
+        these (contains), <= can be made from these (within; a ? is a blank), == is an anagram (=)"""
+        return f"lxletters({self.p(rel)}, {tv}, {self.p(term)})"
+
     def count_cond(self, c, mods, rel, term, kind):
         """count(PART) REL N: the parts (or links) of that kind inside the unit C"""
         op = {"==": "=", "=": "="}.get(rel, rel)
@@ -671,6 +687,8 @@ class Compiler:
     def text_match(self, x, rel, mods, term):
         if mods.get("calc") == "length":
             return self.calc_cond(f"{x}.value", rel, term)
+        if mods.get("calc") == "letters":
+            return self.letters_cond(f"{x}.value", rel, term)
         if mods.get("ref"):
             return self.ref_cond(f"{x}.value", rel, mods, True)
         icase = mods.get("ignorecase", rel == "=") and not mods.get("respectcase")
@@ -1147,6 +1165,25 @@ def _tokre(arg, value):
     return 1 if any(rx.search(t) for t in re.findall(r"\w+", value)) else 0
 
 
+def _letters(s):
+    return Counter(ch for ch in fold(s) if ch.isalpha())
+
+
+def _lxletters(rel, value, term):
+    """the letters of VALUE against the letters of TERM, as multisets (see Compiler.letters_cond)"""
+    if value is None:
+        return 0
+    have, want = _letters(value), _letters(term)
+    blanks = term.count("?")
+    if rel == "==":
+        return 1 if have == want and not blanks else 0
+    if rel == ">=":
+        return 1 if all(have[c] >= n for c, n in want.items()) else 0
+    if rel == "<=":
+        return 1 if sum(max(0, n - want[c]) for c, n in have.items()) <= blanks else 0
+    return 0
+
+
 def _lxref(spec, target, ref):
     """TARGET against the value REF, with the wildcards round it: for `form == @lemma`, `definition = *@lemma*`.
     spec: "prefix \0 suffix \0 flags" (i ignore case, a ignore accents, t a word of running text, n different)"""
@@ -1173,6 +1210,7 @@ def connect(path):
     db.create_function("re", 2, _re, deterministic=True)
     db.create_function("tokre", 2, _tokre, deterministic=True)
     db.create_function("lxref", 3, _lxref, deterministic=True)
+    db.create_function("lxletters", 3, _lxletters, deterministic=True)
     db.create_function("isword", 1, lambda s: s is not None and re.fullmatch(r"\w+", s) is not None, deterministic=True)
     return db
 

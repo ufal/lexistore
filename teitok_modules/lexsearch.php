@@ -69,6 +69,7 @@ if ( $tab == 'help' ) {
 	<dt>a &amp; b &nbsp; a | b &nbsp; ! a</dt><dd>CQL's spelling of AND, OR and NOT (with spaces around them); not in LexCQL</dd>
 	<dt>sense[ definition = *@lemma* ]</dt><dd><code>@name</code> is the value of another field of the enclosing unit (here the entry's lemma); in quotes <code>&quot;@name&quot;</code> is the plain text</dd>
 	<dt>length(lemma) = 8 &nbsp; count(sense) &gt;= 3</dt><dd>computed numbers: the length of a value, the number of parts (<code>count(example)</code>) or links (<code>count(^see)</code>); also <code>; count by length(lemma)</code></dd>
+	<dt>length(lemma) = 8 &amp; letters(lemma) contains eert</dt><dd>word games: <code>contains</code> has at least these letters, <code>within</code> can be made from these (a <code>?</code> is a blank), <code>=</code> is an anagram</dd>
 	<dt>example[ text = kind ] ; list example</dt><dd>shows the parts that matched (here the example sentences, each with its entry) instead of the entries; <code>list sense</code>, <code>list etymology</code> …</dd>
 	<dt>has definition &nbsp; NOT has etymology</dt><dd>the entry has a value of that field, or a part (<code>has sense</code>, <code>has example</code>) or a link (<code>has derived-from</code>, <code>has ^see</code>)</dd>
 	<dt>NOT pos = VERB &nbsp; pos != VERB</dt><dd>entries with no such value, also those without the field; <code>pos &lt;&gt; VERB</code> asks for another value. <code>NOT</code> stands before a clause, a part or <code>( … )</code></dd>
