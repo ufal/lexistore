@@ -1126,9 +1126,10 @@ def regex_literals(pattern):
     None where there is none or the pattern has inline flags, alternation at the top, or does not parse"""
     try:
         import re._parser as sp   # Python 3.11+
-    except ImportError:
+        from re._constants import LITERAL, AT, AT_BEGINNING, MAX_REPEAT, MIN_REPEAT
+    except ImportError:           # older Python (LINDAT): the same names live in sre_*
         import sre_parse as sp
-    from re._constants import LITERAL, AT, AT_BEGINNING, MAX_REPEAT, MIN_REPEAT
+        from sre_constants import LITERAL, AT, AT_BEGINNING, MAX_REPEAT, MIN_REPEAT
     if "(?" in pattern:
         return None, None
     try:
