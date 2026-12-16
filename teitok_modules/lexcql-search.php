@@ -1,18 +1,18 @@
 <?php
 // lexcql-search (DRAFT): a LexCQL search page for lexicon stores built with the lexistore prototype
-// (~/flexitools/concepts/lexistore: lexjsonl → SQLite store; queries in LexCQL with nested parts, QUERY-SPEC.md).
+// (lexistore: lexjsonl → SQLite store; queries in LexCQL with nested parts, QUERY-SPEC.md).
 //   index.php?action=lexcql-search[&store=KEY][&q=QUERY][&start=N]   search form and results
 //   index.php?action=lexcql-search&act=entry&store=KEY&uid=N          one entry, rebuilt from the store
 //   index.php?action=lexcql-search&act=stores[&store=KEY]             what a store holds (resources, fields)
 // The queries run in the prototype's Python (proto/lexq.py), called without a shell.
-// Settings (optional; without them the local concept folder is used):
+// Settings (optional; without them the stores in work/ of the repository folder, one level up from here, are used):
 //   <lexcql python="/opt/homebrew/bin/python3" lexq="/path/proto/lexq.py" login="">
 //     <store key="uniseg" path="/path/work/uniseg.db" title="UniSegments 1.5"/>
 //   </lexcql>
 
 if ( getset('lexcql/login') ) check_login(getset('lexcql/login'));
 
-$lx_home = '/Users/mjanssen/flexitools/concepts/lexistore';     # draft default: the concept folder
+$lx_home = dirname(__DIR__);     # the repository folder (this file is in teitok_modules/)
 function lx_h ( $s ) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 function lx_python () { return getset('lexcql/python') ?: '/opt/homebrew/bin/python3'; }
 function lx_lexq () { global $lx_home; return getset('lexcql/lexq') ?: "$lx_home/proto/lexq.py"; }

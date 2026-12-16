@@ -2,11 +2,11 @@
 // lex (DRAFT): shared code of the lexicon pages lexsearch.php and lexentry.php. Defines functions only.
 // Stores are SQLite files built by proto/lexstore.py; queries run in proto/lexq.py, called without a shell.
 // Settings: <lexicons python="/opt/homebrew/bin/python3" lexq="/path/proto/lexq.py" login=""> with the lexicons
-// as <item> children (see lx_stores). Without python/lexq the local concept folder's prototype is used.
+// as <item> children (see lx_stores). Without python/lexq, the lexq.py next to these pages (as installed) or proto/lexq.py of the repository is used.
 
 function lx_h ( $s ) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
-function lx_home () { return dirname(__DIR__); }     # draft default: the concept folder
-// the query program: settings first; else lexq.py next to these modules (as installed), else the concept folder
+function lx_home () { return dirname(__DIR__); }     # the repository folder (these files are in its teitok_modules/)
+// the query program: settings first; else lexq.py next to these modules (as installed), else proto/lexq.py of the repository
 function lx_python () {
 	if ( getset('lexicons/python') ) return getset('lexicons/python');
 	foreach ( array('/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3') as $p ) if ( is_executable($p) ) return $p;
