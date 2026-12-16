@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use lexistore in your research, please cite it as below."
+type: software
+title: "lexistore"
+abstract: "A generic backend for lexical resources: converters from the standard lexicon formats to one canonical format, an indexed store, the LQL query language and its front ends (TEITOK pages, LexFCS)."
+version: 0.1.0
+authors:
+  - family-names: Janssen
+    given-names: Maarten
+    affiliation: "Institute of Formal and Applied Linguistics, Charles University"
+license: MIT
+repository-code: "https://github.com/ufal/lexistore"

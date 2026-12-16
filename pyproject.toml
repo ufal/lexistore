@@ -1,0 +1,21 @@
+# lexistore is not installed as a Python package: the query program and the converters are scripts in proto/ (standard
+# library only, they run on the Python of a server: 3.9 and up), and the TEITOK pages are installed by
+# teitok_modules/install-lexistore.pl. This file declares the project and its version in one place (the installer
+# records it in its manifest); `pip install .` builds an empty distribution.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lexistore"
+version = "0.1.0"
+description = "A generic backend for lexical resources: converters to one canonical format, an indexed store, the LQL query language and its front ends"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []          # standard library only
+
+[tool.setuptools]
+packages = []
+py-modules = []
