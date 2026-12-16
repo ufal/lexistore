@@ -250,9 +250,24 @@ function lx_langname ( $code ) {
 	$more = array('hbs' => 'Serbo-Croatian');
 	return $more[$code] ?? $code;
 }
+// a link pattern a lexicon declares (entry_url, query_url): {name} becomes the URL-encoded value of VARS[name];
+// a name it has no value for becomes empty. Nothing about any particular resource lives in the tool.
+function lx_pattern ( $pat, $vars ) {
+	return preg_replace_callback('/\{(\w+)\}/', function ( $m ) use ( $vars ) { return rawurlencode((string)($vars[$m[1]] ?? '')); }, (string)$pat);
+}
+// links to the same search on the resources' own sites: the infos' query_url patterns with {q} (the query) and {ql} (its language), no repeats
+function lx_query_links ( $infos, $q, $ql ) {
+	$out = array();
+	foreach ( $infos as $id => $i ) {
+		if ( empty($i['query_url']) ) continue;
+		$href = lx_pattern($i['query_url'], array('q' => $q, 'ql' => $ql));
+		$out[$href] = "<a class='lx-tab' href='" . lx_h($href) . "' rel='noopener'>" . lx_h($i['url_label'] ?? lx_resname($i, $id)) . " ↗</a>";
+	};
+	return count($out) > 5 ? array() : array_values($out);
+}
 // the line under an entry: the name, and what `show` asks for, in that order
 // (the name links to the dictionary's page in the Lexicons tab)
-function lx_resline ( $info, $id, $skey = '', $lemma = '' ) {
+function lx_resline ( $info, $id, $skey = '', $lemma = '', $vars = array() ) {
 	$name = lx_h(lx_resname($info, $id));
 	if ( $skey !== '' ) $name = "<a href='" . lx_h(lx_url(array('store' => $skey, 'tab' => 'lexicons', 'res' => $id))) . "'>$name</a>";
 	$parts = array();
@@ -261,8 +276,10 @@ function lx_resline ( $info, $id, $skey = '', $lemma = '' ) {
 		$v = $info[$f] ?? null;
 		if ( $v === null || $v === '' || $v === array() ) continue;
 		if ( $f == 'url' ) {
-			// entry_url is a pattern with {lemma}: an online dictionary's page for this word, rather than the whole edition
-			$href = ( $lemma !== '' && !empty($info['entry_url']) ) ? str_replace('{lemma}', rawurlencode(str_replace(' ', '_', $lemma)), $info['entry_url']) : $v;
+			// entry_url (the lexicon's own pattern): this entry on the resource's site, rather than the whole edition
+			// {name}: the entry's own values first, then the resource's (glottocode, lang, …), so `{glottocode}-{pattern}` can be built
+			$rp = array_map(function ( $x ) { return is_array($x) ? (string)reset($x) : (string)$x; }, (array)($info['props'] ?? array()));
+			$href = ( $lemma !== '' && !empty($info['entry_url']) ) ? lx_pattern($info['entry_url'], array('lemma' => str_replace(' ', '_', $lemma)) + $vars + $rp) : $v;
 			$parts[] = "<a href='" . lx_h($href) . "' rel='noopener'>" . lx_h($info['url_label'] ?? '{%source}') . "</a>"; continue;
 		};
 		if ( $f == 'title' ) { $parts[] = lx_rich($v); continue; };
@@ -387,6 +404,10 @@ function lx_css () {
 .lxb-group .lxb-group .lxb-group{border-color:#c6a0e8}
 .lxb-head,.lxb-row,.lxb-add{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0}
 .lxb-title{font-weight:600}
+.lxb-lexicons{border-left:0;padding-left:0;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #e3e6ea}
+.lxb-lexlist{display:flex;flex-wrap:wrap;gap:2px 14px;max-height:7.5em;overflow:auto;margin:2px 0}
+.lxb-lex{display:inline-flex;gap:4px;align-items:center;font-size:13px;white-space:nowrap}.lxb-lex small{color:#777}
+.lxb-lexhint{font-size:12px;color:#777}
 .lxb-body{margin-left:10px}
 .lxb select,.lxb input{font:inherit;font-size:13px;padding:2px 4px;max-width:100%}
 .lxb input[type=text]{width:14em}

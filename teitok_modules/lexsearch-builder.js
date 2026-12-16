@@ -14,6 +14,7 @@
 (function () {
 	var S = window.LXB_SCHEMA, HIDE = window.LXB_HIDE || [], LABELS = window.LXB_LABELS || {}, API = window.LXB_API || '';
 	var DESC = window.LXB_DESC || {}, KINDS = window.LXB_KINDS || {};
+	var RES = window.LXB_RESOURCES || [];    // the lexicons (resources) of this store: {id, name, entries}; the selector is shown for two or more
 	var box = document.getElementById('lxb'), ta = document.querySelector('#lx-form textarea');
 	if ( !S || !box || !ta ) return;
 
@@ -66,7 +67,7 @@
 		return {type: 'cond', kind: kind, field: f.name || field, op: op || (f.text ? 'word' : 'is'), value: value || '', fixed: !!fixed};
 	}
 	function group ( kind, withRows, depth ) {
-		var g = {type: 'group', kind: kind, join: 'AND', neg: false, items: [], folded: false, depth: depth || 0};
+		var g = {type: 'group', kind: kind, join: 'AND', neg: false, items: [], folded: false, depth: depth || 0, lexicons: []};
 		if ( withRows !== false ) { addRows(g); addSections(g); }
 		return g;
 	}
@@ -134,9 +135,21 @@
 		});
 		return out;
 	}
+	// the lexicons chosen at the top: one of them, or any of several; none chosen is any
+	function lexText () {
+		var l = (root.lexicons || []).map(function ( id ) { return 'resource == ' + exact(id); });
+		return l.length > 1 ? '(' + l.join(' OR ') + ')' : (l[0] || '');
+	}
+	function queryText () {
+		var lex = lexText(), rest = groupText(root);
+		if ( !lex ) return rest;
+		if ( !rest ) return lex;
+		// alternatives at the top level are one condition among others once a lexicon is chosen
+		return lex + ' AND ' + (root.join == 'OR' && / OR /.test(rest) ? '(' + rest + ')' : rest);
+	}
 	function update () {
 		if ( fromText ) { showLive(); return; }    // the text was typed: leave it as it is
-		var q = groupText(root);
+		var q = queryText();
 		// counting with no conditions counts over everything: * matches every headword
 		if ( countBy ) q = (q || '*') + ' ; count by ' + countBy + (countBy2 ? ', ' + countBy2 : '');
 		ta.value = q;
@@ -195,7 +208,9 @@
 	}
 	function fill ( g, n, kind ) {
 		var op = (n[0] == 'OR') ? 'OR' : 'AND';
-		var items = flat(n, op, []);
+		return fillItems(g, flat(n, op, []), op, kind);
+	}
+	function fillItems ( g, items, op, kind ) {
 		if ( op == 'OR' && items.some(function ( x ) { return x[0] == '__NEG' || x[0] == 'NOTPART'; }) ) return false;
 		for ( var i = 0; i < items.length; i++ ) {
 			var it = toItem(items[i], kind, false);
@@ -205,6 +220,32 @@
 		g.join = op;
 		addRows(g);
 		return true;
+	}
+	// a condition on the resource that the lexicon selector can show: resource == ID (or = ID), ID being one of this store's
+	function resId ( n ) {
+		if ( !n || n[0] != 'SEARCH' || String(n[1]).toLowerCase() != 'resource' ) return null;
+		if ( n[2] != '==' && n[2] != '=' ) return null;
+		if ( !Array.isArray(n[3]) && Object.keys(n[3] || {}).length ) return null;
+		var t = String(n[4]).replace(/\\(.)/g, '$1'), hit = null;
+		RES.forEach(function ( r ) { if ( r.id == t || (n[2] == '=' && !n[5] && r.id.toLowerCase() == t.toLowerCase()) ) hit = r.id; });
+		return hit;
+	}
+	function resIds ( n ) {    // one condition, or a chain of OR of them: the lexicons it names, or null
+		var one = resId(n);
+		if ( one ) return [one];
+		if ( !n || n[0] != 'OR' ) return null;
+		var a = resIds(n[1]), b = resIds(n[2]);
+		return a && b ? a.concat(b) : null;
+	}
+	// the lexicons are taken out of the top level of a typed query (alone, or one condition of an AND chain)
+	function takeLexicons ( tree ) {
+		if ( RES.length < 2 ) return {lex: [], items: null, tree: tree};
+		var alone = resIds(tree);
+		if ( alone ) return {lex: alone, items: [], tree: null};
+		if ( tree[0] != 'AND' && tree[0] != 'NOT' ) return {lex: [], items: null, tree: tree};
+		var items = flat(tree, 'AND', []), lex = [], rest = [];
+		items.forEach(function ( it ) { var l = !lex.length && resIds(it); if ( l ) lex = l; else rest.push(it); });
+		return lex.length ? {lex: lex, items: rest, tree: null} : {lex: [], items: null, tree: tree};
 	}
 	var note = null, timer = null;
 	function readText () {
@@ -218,8 +259,11 @@
 			var cmd = d.cmd ? d.cmd.join(' ') : '';
 			var m = /^count by ([^\s,]+)(?:[\s,]+([^\s,]+))?$/i.exec(cmd);
 			if ( cmd && !m ) { setNote('The form cannot show "; ' + cmd + '"; the text is kept as you typed it.'); return; }
-			if ( !fill(g, d.tree, 'entry') ) { setNote('This query has parts the form cannot show (brackets mixing AND and OR, modifiers such as /ignoreCase); the text is kept as you typed it.'); return; }
+			var tk = takeLexicons(d.tree);
+			var okFill = tk.items === null ? fill(g, tk.tree, 'entry') : fillItems(g, tk.items, 'AND', 'entry');
+			if ( !okFill ) { setNote('This query has parts the form cannot show (brackets mixing AND and OR, modifiers such as /ignoreCase); the text is kept as you typed it.'); return; }
 			complete(g, 0);
+			g.lexicons = tk.lex;
 			root = g; countBy = m ? m[1] : ''; countBy2 = m && m[2] || ''; setNote('');
 			fromText = true; render(); fromText = false;
 		}).catch(function () {});
@@ -391,6 +435,29 @@
 		body.appendChild(add);
 		return el('div', {'class': 'lxb-group' + (g === root ? ' root' : '')}, [head, body]);
 	}
+	// the lexicons: every one is a checkbox, none checked is any; several checked is any of them
+	function lexiconPicker () {
+		var chosen = root.lexicons = (root.lexicons || []).filter(function ( id ) { return RES.some(function ( r ) { return r.id == id; }); });
+		var list = el('div', {'class': 'lxb-lexlist'});
+		var any = el('input', {type: 'checkbox', id: 'lxb-lex-any'});
+		any.checked = !chosen.length;
+		any.onchange = function () { root.lexicons = []; render(); };
+		list.appendChild(el('label', {'class': 'lxb-lex'}, [any, el('span', {text: 'any'})]));
+		RES.forEach(function ( r, i ) {
+			var cb = el('input', {type: 'checkbox', id: 'lxb-lex-' + i});
+			cb.checked = chosen.indexOf(r.id) >= 0;
+			cb.onchange = function () {
+				var at = root.lexicons.indexOf(r.id);
+				if ( cb.checked && at < 0 ) root.lexicons.push(r.id); else if ( !cb.checked && at >= 0 ) root.lexicons.splice(at, 1);
+				any.checked = !root.lexicons.length;
+				update();
+			};
+			list.appendChild(el('label', {'class': 'lxb-lex', title: r.id + ' · ' + (r.entries || 0).toLocaleString() + ' entries'},
+				[cb, el('span', {text: r.name || r.id}), el('small', {text: ' ' + (r.entries || 0).toLocaleString()})]));
+		});
+		return el('div', {'class': 'lxb-group lxb-lexicons'}, [el('div', {'class': 'lxb-head'}, [el('span', {'class': 'lxb-title', text: 'Lexicon'}),
+			el('span', {'class': 'lxb-lexhint', text: 'search in one or more of the lexicons of this store'})]), list]);
+	}
 	var live = null;
 	function render () {
 		var keep = box.querySelector('.lxb-panel') ? box.querySelector('.lxb-panel').scrollTop : 0;
@@ -405,6 +472,7 @@
 		var panel = el('div', {'class': 'lxb-panel'});
 		note = el('div', {'class': 'lxb-note'}); note.style.display = 'none';
 		panel.appendChild(note);
+		if ( RES.length > 1 ) panel.appendChild(lexiconPicker());
 		panel.appendChild(renderGroup(root, null, null));
 		var dlg = el('div', {'class': 'lxb-dialog', role: 'dialog', 'aria-label': 'Query builder'}, [bar, panel]);
 		box.appendChild(dlg);

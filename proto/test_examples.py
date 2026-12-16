@@ -129,6 +129,36 @@ CASES = {
 
 # on a store of derinet-*.lex.jsonl (one family from DeriNet 2.3): query (or (language, query)) → expected lemmas
 DERI_CASES = {
+    # structure: the components' positions in order, computed when the store is built
+    'structure ==/regexp "root\\|interfix\\|root"': {"kočkující"},
+    "structure = interfix": {"kočkující"},
+    'lemma == kočka AND structure == root|suffix|ending': {"kočka"},
+    'lemma == kočka AND structure == root|suffix': set(),
+    'structure ==/regexp "^prefix\\|root" AND lemma = bio*': {"biokočka"},
+    # components in order (QUERY-SPEC §4.1): BEFORE, NEXT, nth()
+    "morph[ position == root ] NEXT morph[ position == interfix ]": {"kočkující"},
+    "morph[ position == interfix ] BEFORE morph[ position == root ]": {"kočkující"},
+    "morph[ position == root ] NEXT morph[ position == suffix ] AND lemma == kočkující": {"kočkující"},   # uj + íc
+    "morph[ position == root ] NEXT morph[ position == ending ] AND lemma == kočka": set(),               # koč is followed by k, not by the ending
+    "morph[ position == suffix ] BEFORE morph[ position == root ]": set(),                           # no suffix comes before a root in the sample
+    "morph[ position == root ] BEFORE morph[ position == suffix ] BEFORE morph[ position == ending ] AND lemma == kočka": {"kočka"},
+    "morph[ position == ending ] BEFORE morph[ position == root ] AND lemma == kočka": set(),
+    "lemma == kocourek AND morph[ position == root ] NEXT morph[ position == root ]": {"kocourek"},
+    "lemma == kocourek AND morph[ position == root ] BEFORE morph[ position == suffix ]": {"kocourek"},
+    "lemma == kocourek AND NOT morph[ position == suffix ] BEFORE morph[ position == root ]": {"kocourek"},
+    "lemma == kocourek AND NOT morph[ position == root ] BEFORE morph[ position == suffix ]": set(),
+    "morph[ position == prefix AND nth(morph) = 1 ] AND lemma == biokočka": {"biokočka"},
+    "morph[ position == prefix AND nth(morph) = 1 ] AND lemma == kočka": set(),
+    "morph[ position == ending AND nth(morph) = -1 ] AND lemma == kočka": {"kočka"},
+    "morph[ position == suffix AND nth(morph) = -1 ] AND lemma == kočka": set(),                     # the suffix is second to last
+    "morph[ position == suffix AND nth(morph) = 2 ] AND lemma == kočka": {"kočka"},
+    "morph[ position == root AND nth(morph) > 1 ] AND lemma == kocourek": {"kocourek"},
+    "morph[ position == root ] NEXT sense[ pos is NOUN ]": "NEXT is for two parts of one kind",
+    "morph[ position == root ] BEFORE derived-from[ pos is NOUN ]": "not links",
+    "nth(morph) = 1": "is used inside morph[",
+    "morph[ nth(sense) = 1 ]": "is used inside sense[",
+    "morph[ nth(morph) < -1 ]": "from the end only with =",
+    "morph[ nth(morph) = 0 ]": "whole number",
     # numbers (DeriNet's corpus frequency, derinet-kocka: one family from DeriNet 2.3)
     "frequency > 100000": {"kočka"},
     "frequency > 20000 AND frequency <= 30000": {"kočičí", "kočička"},

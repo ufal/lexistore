@@ -20,6 +20,7 @@ Usage: lexq.py STORE.db 'QUERY' [--limit N] [--offset N] [--json] [--sql] [--ql 
        lexq.py STORE.db --languages        the languages of the headword list, with counts per resource
        lexq.py STORE.db --parse QUERY [--ql dcql]   the query's structure as JSON (for a query builder)
        lexq.py STORE.db --suggest FIELD PREFIX [--kind KIND] [--limit N]   values starting with PREFIX
+       lexq.py STORE.db --profile 'QUERY' [--budget SECONDS]   for a slow query: the store, the cost of each condition, SQLite's plan
        lexq.py STORE.db --stats            resources and declared fields, as JSON
        lexq.py STORE.db --schema           what a query builder needs: per unit kind its fields (with the
                                            values of closed fields), texts, parts and links, as JSON
@@ -120,7 +121,7 @@ def lex(s):
 
 # ── how LQL reads a search clause (the LexCQL dialect reads it as LexFCS says) ──
 # fields whose value is a row of parts: = looks for one of them, as in running text
-TOKENISED = {"segmentation"}
+TOKENISED = {"segmentation", "structure"}
 
 
 def anchored(rx):
@@ -274,7 +275,7 @@ class Parser:
             self.take()
             return ("NOTPART", self.clause())      # not that: a part, a clause, or ( … )
         if self.is_part():
-            return self.part()
+            return self.part_seq()
         if self.running and typ == "word" and v.lower() == "has" and self.has_what():
             self.take()
             return self.has()
@@ -332,6 +333,24 @@ class Parser:
         typ, v = self.peek(1)
         return not (typ is None or (typ == "sym" and v in (")", "]", ";"))
                     or (typ == "word" and self.bool_op(1) in ("AND", "OR")))
+
+    def part_seq(self):
+        """a part, or parts in order: `morph[ A ] BEFORE morph[ B ]` (B somewhere after A), `… NEXT …` (B directly
+        after A, the same kind); a chain `A BEFORE B NEXT C` is read pairwise"""
+        first = self.part()
+        ops, parts = [], [first]
+        while self.peek()[0] == "word" and self.peek()[1].upper() in ("BEFORE", "NEXT") and self.is_part(1):
+            ops.append(self.take()[1].upper())
+            parts.append(self.part())
+        if not ops:
+            return first
+        for p in parts:
+            if p[0] != "PART" or p[1] == "entry":
+                raise QueryError(f"{ops[0]} puts parts in order (morph[ … ], sense[ … ]), not links or the entry")
+        for op, a, b in zip(ops, parts, parts[1:]):
+            if op == "NEXT" and a[1] != b[1]:
+                raise QueryError(f"NEXT is for two parts of one kind ({a[1]}[ … ] NEXT {a[1]}[ … ]); use BEFORE to order {a[1]} and {b[1]}")
+        return ("SEQ", ops, parts)
 
     def part(self):
         name = self.take()[1]
@@ -402,7 +421,7 @@ class Parser:
             raise QueryError(f"expected a search term, found {v!r}")
         nt, nv = self.peek()
         rel = None
-        if self.running and typ == "word" and v.lower() in ("length", "count", "letters") and (nt, nv) == ("sym", "("):
+        if self.running and typ == "word" and v.lower() in ("length", "count", "letters", "nth") and (nt, nv) == ("sym", "("):
             return self.computed(v.lower())
         if typ == "word" and ((nt == "sym" and nv in self.RELS) or (nt == "word" and nv.lower() == "is")):
             index = v
@@ -498,6 +517,8 @@ class Meta:
                 self.links.update(d.get("links", []))
                 if kind == "entry":
                     self.entry_props.update(p.lower() for p in d.get("props", []))
+        if db.execute("SELECT 1 FROM val WHERE field = 'structure' LIMIT 1").fetchone():
+            self.props.add("structure")     # computed when the store is built (lexstore.py): the components' positions
         if "resource" not in self.props:
             self.res.setdefault("resource", names)
 
@@ -816,6 +837,8 @@ class Compiler:
             return self.est(node[3], "entry", cap)
         if op == "GROUP":
             return min(self.est(n, level, cap) for n in node[1])
+        if op == "SEQ":
+            return min(self.est(n, level, cap) for n in node[2])
         if op == "ALL":
             return INF
         _, index, rel, mods, term = node
@@ -879,9 +902,11 @@ class Compiler:
         if op == "ALL":     # every unit of the level (a front end's "any lexeme"; LQL itself has no such clause)
             c = self.alias("c")
             return f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level if level != ENTRY_OWN else 'entry')}"
-        if op == "GROUP" or (op == "LINK" and not plain and _at_entry(level) and self.has_link(node[3])):
-            # clauses that must match different entries (or units): candidates from the narrowest, then the joint check
-            first = min(node[1], key=lambda n: self.est(n, level)) if op == "GROUP" else node
+        if op in ("GROUP", "SEQ") or (op == "LINK" and not plain and _at_entry(level) and self.has_link(node[3])):
+            # clauses that must match different entries (or units), or parts in order: candidates from the narrowest,
+            # then the joint check
+            first = (min(node[1], key=lambda n: self.est(n, level)) if op == "GROUP"
+                     else self.narrowest(node[2], level) if op == "SEQ" else node)
             c = self.alias("c")
             return (f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.uid IN ({self.gen(first, level, plain=True)})"
                     f" AND ({self.pred(node, level, c)})")
@@ -923,6 +948,13 @@ class Compiler:
                     f" AND {p}.last >= {anchor}.uid WHERE {where} AND {p}.kind = {self.p(level)}")
         return self.gen_leaf(node, level)
 
+    def narrowest(self, nodes, level):
+        """the clause with the fewest candidates: when the two smallest are both over the cap, count them further"""
+        es = [self.est(n, level) for n in nodes]
+        if len(nodes) >= 2 and sorted(es)[1] >= CAP:
+            es = [self.est(n, level, BIGCAP) if CAP <= e < INF else e for n, e in zip(nodes, es)]
+        return nodes[es.index(min(es))]
+
     def link_type(self, la, link):
         """a link clause names one link type; a front end (DCQL: a parent is derived-from or variant-of) may name several"""
         if isinstance(link, (list, tuple)):
@@ -963,6 +995,8 @@ class Compiler:
             return self.has_link(node[-1])
         if op == "GROUP":
             return any(self.has_link(n) for n in node[1])
+        if op == "SEQ":
+            return any(self.has_link(n) for n in node[2])
         return False
 
     def conjuncts(self, node, neg=False):
@@ -976,7 +1010,7 @@ class Compiler:
 
     def gen_leaf(self, node, level):
         _, index, rel, mods, term = node
-        if mods.get("ref") or mods.get("calc") == "count":      # compares two values of one entry: the units of this level, each checked
+        if mods.get("ref") or mods.get("calc") in ("count", "nth"):      # compares two values of one entry: the units of this level, each checked
             c = self.alias("c")
             return (f"SELECT {c}.uid AS id FROM unit {c} WHERE {c}.kind = {self.p(level if level != ENTRY_OWN else 'entry')}"
                     f" AND ({self.pred(node, level, c)})")
@@ -1027,6 +1061,48 @@ class Compiler:
                                 f" WHERE {w} AND {u}.kind = {self.p(level)}")
         return " UNION ".join(f"SELECT id FROM ({s})" for s in sels)
 
+    def pred_seq(self, node, level, c):
+        """parts in order inside the unit C: each is a different part of its kind; BEFORE: later in the entry's order
+        (the order the source gives them, which is how the store numbers its units); NEXT: the next part of that kind
+        under the same parent, with none of that kind between"""
+        _, ops, parts = node
+        frm, conds, al = [], [], []
+        for _, kind, inner in parts:
+            d = self.alias("d")
+            al.append((d, kind))
+            frm.append(f"unit {d}")
+            conds.append(f"{d}.uid > {c}.uid AND {d}.uid <= {c}.last AND {d}.kind = {self.p(kind)} AND ({self.pred(inner, kind, d)})")
+        for i, op in enumerate(ops):
+            (a, ka), (b, _) = al[i], al[i + 1]
+            conds.append(f"{a}.uid < {b}.uid")
+            if op == "NEXT":
+                m = self.alias("m")
+                conds.append(f"{a}.parent = {b}.parent AND NOT EXISTS (SELECT 1 FROM unit {m} WHERE {m}.parent = {a}.parent"
+                             f" AND {m}.kind = {self.p(ka)} AND {m}.uid > {a}.uid AND {m}.uid < {b}.uid)")
+        return f"EXISTS (SELECT 1 FROM {', '.join(frm)} WHERE {' AND '.join(conds)})"
+
+    def nth_cond(self, c, level, rel, term, arg):
+        """nth(PART) = N inside PART[ … ]: this part is the Nth of its kind under its parent; a negative N counts from the
+        end (-1: the last). < <= > >= take a positive N (nth(morph) > 1: not the first)."""
+        kind = KIND_ALIAS.get(arg.lower(), arg.lower())
+        if level not in KINDS or level == "entry" or kind != level:
+            raise QueryError(f"nth({arg}) is used inside {arg}[ … ]: {arg}[ nth({arg}) = 1 ] is the first {arg}", "index")
+        n = float(term)
+        if n != int(n) or n == 0:
+            raise QueryError(f"nth({arg}) compares with a whole number, 1 or more (from the start) or -1 or less (from the end)", "relation")
+        op = {"==": "=", "=": "="}.get(rel, rel)
+        s = self.alias("s")
+        # the siblings lie between the parent and the end of its subtree: a range of the primary key, not a scan
+        if n < 0:
+            if op != "=":
+                raise QueryError(f"nth({arg}) counts from the end only with =: nth({arg}) = -1 is the last", "relation")
+            n = -n
+            span = (f"{s}.uid >= {c}.uid AND {s}.uid <= (SELECT pp.last FROM unit pp WHERE pp.uid = {c}.parent)")
+        else:
+            span = f"{s}.uid > {c}.parent AND {s}.uid <= {c}.uid"
+        return (f"(SELECT count(*) FROM unit {s} WHERE {span} AND {s}.parent = {c}.parent AND {s}.kind = {c}.kind)"
+                f" {op} {self.p(n)}")
+
     # ── predicate mode ──
     def pred_slots(self, nodes, level, c):
         """link and part clauses checked together: each names a different entry (links) or unit (parts), and a
@@ -1071,6 +1147,8 @@ class Compiler:
             return "1"
         if op in ("LINK", "GROUP"):
             return self.pred_slots(node[1] if op == "GROUP" else [node], level, c)
+        if op == "SEQ":
+            return self.pred_seq(node, level, c)
         if op == "NOTPART":
             return f"NOT ({self.pred(node[1], level, c)})"
         if op == "PART":
@@ -1086,6 +1164,8 @@ class Compiler:
         self._ctx = (c, level)
         if mods.get("calc") == "count":
             return self.count_cond(c, mods, rel, term, index)
+        if mods.get("calc") == "nth":
+            return self.nth_cond(c, level, rel, term, index)
         ors = []
         for kind_src, name, kind in self.resolve(index):
             if kind_src == "res":
@@ -1276,9 +1356,59 @@ def read_query(meta, query, ql="lql", raw=False):
 
 def _extended(node):
     """does the tree use what LexCQL does not have"""
-    if node[0] in ("PART", "NOTPART", "LINK"):
+    if node[0] in ("PART", "NOTPART", "LINK", "SEQ"):
         return True
     return node[0] != "SEARCH" and any(_extended(n) for n in node[1:])
+
+
+def profile(db, query, path, ql="lql", budget=30):
+    """What a slow query is made of, for reading on the machine where it is slow: the program and store (versions, size,
+    indexes, planner statistics), then every top-level condition with its estimated and its real number of entries and
+    the seconds it takes alone, then the whole query. Each step stops after `budget` seconds."""
+    import os, platform
+    db.row_factory = None
+
+    def timed(sql, params):
+        t0 = time.time()
+        db.set_progress_handler(lambda: 1 if time.time() - t0 > budget else 0, 200000)
+        try:
+            n = db.execute(f"SELECT count(*) FROM ({sql})", params).fetchone()[0]
+            return n, time.time() - t0, False
+        except sqlite3.OperationalError:
+            return None, time.time() - t0, True
+        finally:
+            db.set_progress_handler(None, 0)
+
+    print(f"lexq.py   {os.path.realpath(__file__)}  (changed {time.strftime('%Y-%m-%d', time.localtime(os.path.getmtime(__file__)))})")
+    print(f"python    {platform.python_version()}   sqlite {sqlite3.sqlite_version}")
+    print(f"store     {os.path.realpath(path)}  {os.path.getsize(path) / 1e6:,.0f} MB  (changed {time.strftime('%Y-%m-%d', time.localtime(os.path.getmtime(path)))})")
+    kinds = dict(db.execute("SELECT kind, count(*) FROM unit GROUP BY kind").fetchall())
+    print("units     " + ", ".join(f"{k} {n:,}" for k, n in sorted(kinds.items(), key=lambda x: -x[1])))
+    idx = sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'"))
+    stat = db.execute("SELECT count(*) FROM sqlite_master WHERE name = 'sqlite_stat1'").fetchone()[0] and db.execute("SELECT count(*) FROM sqlite_stat1").fetchone()[0]
+    print(f"indexes   {len(idx)}: {' '.join(idx)}")
+    print(f"planner statistics (ANALYZE): {'none' if not stat else str(stat) + ' rows'}")
+    meta = meta_of(db)
+    c = Compiler(db, meta)
+    tree, cmd = read_query(meta, query, ql)
+    print(f"\nquery     {query}")
+    print(f"{'estimate':>12} {'entries':>12} {'seconds':>8}   condition")
+    for neg, node in c.conjuncts(tree):
+        c2 = Compiler(db, meta)
+        est = c2.est(node, "entry", BIGCAP)
+        if neg:
+            print(f"{'-':>12} {'-':>12} {'-':>8}   NOT {str(node)[:90]}")
+            continue
+        n, sec, cut = timed(c2.gen(node, "entry"), c2.params)
+        print(f"{'any' if est >= INF else f'{est:,}':>12} {'> ' + str(budget) + ' s' if cut else f'{n:,}':>12} {sec:8.1f}   {str(node)[:90]}")
+    c3 = Compiler(db, meta)
+    sql = c3.gen(tree, "entry")
+    n, sec, cut = timed(sql, c3.params)
+    print(f"\nthe whole query: {'stopped after ' + str(budget) + ' s' if cut else f'{n:,} entries in {sec:.1f} s'}")
+    print("\nwhat SQLite does with it:")
+    for r in db.execute("EXPLAIN QUERY PLAN " + sql, c3.params):
+        print("  " + ("  " * 0) + str(r[-1])[:150])
+    return 0
 
 
 def run(db, query, limit=20, show_sql=False, offset=0, resources=None, ql="lql"):
@@ -1491,6 +1621,8 @@ def _list_sources(node, kind, via=()):
         return _list_sources(node[1], kind, via) + _list_sources(node[2], kind, via)
     if op == "NOT":
         return _list_sources(node[1], kind, via)
+    if op == "SEQ":
+        return [src for p in node[2] for src in _list_sources(p, kind, via)]
     if op == "PART" and node[1] != "entry":
         if node[1] == kind:
             return [(node, via)]
@@ -1925,7 +2057,7 @@ def stats(db):
 # what a resource says about itself for people (LEXJSONL-SPEC §2.1); the pages show what `show` names
 META_FIELDS = ("id", "parent", "part", "collection", "short_name", "title", "authors", "editors", "year", "published", "place", "publisher",
                "edition", "version", "region", "region_code", "langs", "project", "contributors", "remarks",
-               "description", "licence", "citation", "url", "url_label", "show")
+               "description", "licence", "citation", "url", "url_label", "entry_url", "query_url", "show")
 
 def resource_meta(r):
     """the fields of a resource header meant for people; a handle or web address given as the source is its url"""
@@ -2094,6 +2226,9 @@ def main(argv):
         if argv[1] == "--stats":
             print(json.dumps(stats(db), ensure_ascii=False))
             return 0
+        if argv[1] == "--profile":
+            # a query that is slow on one machine and fast on another: what the store is, what each condition costs
+            return profile(db, argv[2], argv[0], opt("--ql", "lql"), int(opt("--budget", 30)))
         if argv[1] == "--schema":
             # lexstore.py writes it next to the store at build time; computing it reads every field index
             import os

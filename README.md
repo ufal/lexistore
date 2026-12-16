@@ -38,6 +38,9 @@ The coverage target is the standard lexicon formats, LINDAT's first. UniSegments
 | [QUERY-SPEC.md](QUERY-SPEC.md) | LQL, the lexicon query language, with LexCQL and DCQL as dialects (draft 0.1) |
 | [MAPPINGS.md](MAPPINGS.md) | per source format: how a reader maps it; shared tag tables; data notes for the maintainers |
 | [proto/README.md](proto/README.md) | the prototype: reader, store builder, query compiler, tests |
+| [dev/CLDF-INTEGRATION.md](dev/CLDF-INTEGRATION.md) | how CLDF and lexistore fit together: the CLDF browser in this repo, searchable stores built from CLDF, links back, structure datasets, CLLD |
+| `teitok_modules/cldf.php`, `cldflib.php` | the generic CLDF browser and editor (tables, records with references, matrix, maps, row editing) for TEITOK; `cldflib.php` is plain PHP with no TEITOK dependency. Pulled in from the morpho-ufal project 2026-12-11 (its dataset-specific parts, `cldf-uder.php` and the questionnaire, stay there). Notes: `dev/cldf-closing-clld-gaps.md`, `dev/cldf-generic-vs-dataset-ui.md` |
+| [dev/XDXF.md](dev/XDXF.md) | what TEITOK's `xdxf.php` does and how lexistore would take it over |
 | `examples/` | small entries for the regression test: three hand-written next to their sources (UniSeg `učitel`, an XDXF article, a VALLEX-shaped lexeme), and CzeDLex `a` trimmed (forms inside a sense) |
 | `lindat-lexical-survey.tsv` | LINDAT's lexical resources with their files (fetched 2026-11-25) |
 
@@ -196,6 +199,15 @@ headers, the values from the data. On UniSeg this reads every field index
 (2 minutes cold), so `lexstore.py` writes it next to the store at build time
 (`STORE.db.schema.json`), and `--schema` reads that file when it is newer
 than the store.
+
+**Lexicon selector** (2026-12-16). For a store with two or more resources the builder opens with a "Lexicon" row of check
+boxes (none checked = any, several = any of them). It writes `resource == "ID"` (several: `(resource == "A" OR resource ==
+"B")`) in front of the other conditions, and reads the same back out of a typed query. A wildcard (`resource = vallex*`)
+stays as typed. `lexsearch.php` passes the resources as `LXB_RESOURCES`.
+
+**A slow query** (2026-12-16). `lexq.py STORE.db --profile 'QUERY' [--budget SECONDS]` prints the program and store
+(versions, size, indexes, planner statistics), the estimated and real size and the seconds of every top-level condition,
+the whole query, and SQLite's plan; each step stops after the budget (default 30 s).
 
 The builder follows flexicorp's and BlueSE's (2026-11-26, third version):
 - **A pop-up** over the search page, with the query it writes shown live in

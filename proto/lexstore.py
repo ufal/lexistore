@@ -27,7 +27,9 @@ Tables
   hw, hw_meta                                  the headword list per language order (headwords.py)
 
 Computed while building: a `segmentation` value ("učit|el") on every unit that has
-component children, so the flat LexFCS field works.
+component children, so the flat LexFCS field works; and, where the components give a
+position, a `structure` value with those positions in the same order ("root|suffix|ending",
+"_" for a component without one), so a regular expression can ask for a sequence.
 """
 import json
 import re
@@ -129,17 +131,21 @@ class Builder:
             lid, res = (tgt["id"], tgt["resource"]) if isinstance(tgt, dict) else (tgt, None)
             self.links.append((uid, ln["type"], None, lid, res, ln.get("label"),
                                int(bool(ln.get("unresolved"))), int(bool(ln.get("ambiguous")))))
-        comps = []
+        comps, poss = [], []
         for u in node.get("units", []):
             self.add_unit(rid, eid, uid, u, u["kind"])
             if u["kind"] == "component" and "morph" in u.get("props", {}):
                 comps.append(u["props"]["morph"])
+                p = u["props"].get("position")
+                poss.append(str((p[0] if isinstance(p, list) and p else p) or "_"))
         row[4] = self.uid           # last uid of the subtree; values are added once it is known
         for k, v in node.get("props", {}).items():
             for x in (v if isinstance(v, list) else [v]):
                 self.add_val(row, k, x)
         if comps:
             self.add_val(row, "segmentation", "|".join(comps))
+            if any(x != "_" for x in poss):      # the positions in order (root|suffix|ending), _ where one is not given
+                self.add_val(row, "structure", "|".join(poss))
         return uid
 
     def load(self, path):

@@ -149,7 +149,7 @@ if ( $act == 'entry' ) {
 				$o .= "<table class='lx-res lx-forms'><tr><th>form</th><th>features</th><th>morphs</th></tr>";
 				foreach ( $rows as $f ) {
 					$feat = array();
-					foreach ( $f['props'] as $k => $v ) if ( $k != 'form' && $k != 'segmentation' && substr($k, 0, 2) != 'x_' ) $feat[] = lx_h($k) . "=" . lx_h(is_array($v) ? implode('|', $v) : $v);
+					foreach ( $f['props'] as $k => $v ) if ( $k != 'form' && $k != 'segmentation' && $k != 'structure' && substr($k, 0, 2) != 'x_' ) $feat[] = lx_h($k) . "=" . lx_h(is_array($v) ? implode('|', $v) : $v);
 					$o .= "<tr><td>" . lx_h(is_array($f['props']['form'] ?? '') ? implode(' / ', $f['props']['form']) : ($f['props']['form'] ?? '')) . "</td><td class='seg'>" . implode(' ', $feat) . "</td><td>" . lx_morphs($f['units']) . "</td></tr>";
 				};
 				$o .= "</table>";

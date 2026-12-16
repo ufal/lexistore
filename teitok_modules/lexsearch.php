@@ -161,6 +161,7 @@ if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SC
 	. "window.LXB_DESC = " . json_encode((object)$descs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_HIDE = " . json_encode(array_keys($hidden), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_KINDS = " . json_encode((object)$klabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_RESOURCES = " . json_encode(count($st['resources'] ?? array()) > 1 ? array_map(function ( $r ) use ( $rnames ) { return array('id' => $r['name'], 'name' => $rnames[$r['name']] ?? $r['name'], 'entries' => (int)($r['entries'] ?? 0)); }, array_values($st['resources'])) : array(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n"
 	. file_get_contents($bjs) . "</script>";
 $maintext .= "</section>
@@ -181,8 +182,9 @@ $maintext .= "<section class='lx-panel'>";
 if ( isset($res['error']) ) { $maintext .= "<div class='lx-err'>" . lx_h($res['error']) . "</div></section></div></div>"; return; };
 // share link: the page's whole state (store, query, language, page size, position) in one URL that reproduces this result
 $share = lx_url(array('store' => $skey, 'q' => $q) + $qlp + ($per != 50 ? array('per' => $per) : array()) + ($start > 0 ? array('start' => $start) : array()));
+$qlinks = implode(' ', lx_query_links(lx_resinfo($stores[$skey], lx_stats($spath)), $q, $ql));    // "the same on the resource's own site", where a lexicon declares query_url
 $secs = "<span class='lx-hint'>" . sprintf('%.2f', $res['seconds']) . " s</span> "
-	. "<button type='button' class='lx-tab lx-share' data-url='" . lx_h($share) . "' title='{%Copy a link to this search}'>{%Share link}</button>"
+	. "<button type='button' class='lx-tab lx-share' data-url='" . lx_h($share) . "' title='{%Copy a link to this search}'>{%Share link}</button> $qlinks"
 	. "<script>(function(){ document.querySelectorAll('.lx-share').forEach(function(b){ if ( b.dataset.on ) return; b.dataset.on = 1; b.addEventListener('click', function(){"
 	. " var u = new URL(b.dataset.url, window.location.href).href, t = b.textContent;"
 	. " var done = function(){ b.textContent = '✓ ' + t; setTimeout(function(){ b.textContent = t; }, 2000); };"

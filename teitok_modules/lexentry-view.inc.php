@@ -152,7 +152,7 @@ function lxv_formcell ( $f, $base ) {
 function lxv_feats ( $f ) {
 	$out = array();
 	// (as in pw_dict: what says how the word is used or written, not how it is inflected, is no dimension of the table)
-	foreach ( $f['props'] as $k => $v ) if ( !in_array($k, array('form', 'segmentation', 'frequency', 'pron', 'added', 'uncertain', 'ExtPos', 'Typo', 'Foreign', 'Abbr', 'Style'), true) && substr($k, 0, 2) != 'x_' ) $out[$k] = lxv_val($v);
+	foreach ( $f['props'] as $k => $v ) if ( !in_array($k, array('form', 'segmentation', 'structure', 'frequency', 'pron', 'added', 'uncertain', 'ExtPos', 'Typo', 'Foreign', 'Abbr', 'Style'), true) && substr($k, 0, 2) != 'x_' ) $out[$k] = lxv_val($v);
 	return $out;
 }
 // a grid of forms: rows and columns are each one or more features (Person+Number × Mood+Tense)
@@ -485,7 +485,7 @@ function lxv_entry ( $e, $skey, $technical, $raw = true, $more = '' ) {
 	if ( isset($p['pron']) ) $o .= "<span class='lxv-pron'>/" . lx_h(lxv_val($p['pron'])) . "/</span>";
 	if ( isset($p['lang']) ) $o .= "<span class='lxv-lang'>" . lx_h(implode(', ', array_map('lxv_langname', (array)$p['lang']))) . "</span>";
 	$gram = array();
-	foreach ( $p as $k => $v ) if ( !in_array($k, array_merge(array('lemma', 'pos', 'pron', 'lang', 'segmentation', 'hom'), $hwf), true) && substr($k, 0, 2) != 'x_' && !lxv_hidden($k) && lxv_prop($k, $v) !== '' ) $gram[] = lxv_prop($k, $v);
+	foreach ( $p as $k => $v ) if ( !in_array($k, array_merge(array('lemma', 'pos', 'pron', 'lang', 'segmentation', 'structure', 'hom'), $hwf), true) && substr($k, 0, 2) != 'x_' && !lxv_hidden($k) && lxv_prop($k, $v) !== '' ) $gram[] = lxv_prop($k, $v);
 	if ( $gram ) $o .= "<div class='lxv-gram'>" . implode(' · ', $gram) . "</div>";
 	$ri = $e['resource_info'] ?? array();
 	// the line under the head: what the resource asks to be shown (the page builds it: lx_resline), else its name

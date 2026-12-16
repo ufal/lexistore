@@ -43,7 +43,8 @@ if ( $e && !isset($e['error']) ) {
 	$infos = lx_resinfo($stores[$skey], lx_stats($stores[$skey]['path']));
 	$GLOBALS['lxv_fields'] = lx_fields($stores[$skey], $e['resource']);    // display names of fields, hidden fields
 	$lemma = $e['props']['lemma'] ?? '';
-	$e['resource_line'] = lx_resline($infos[$e['resource']] ?? ($e['resource_info'] ?? array()), $e['resource'], $skey, is_array($lemma) ? (string)reset($lemma) : (string)$lemma);
+	$e['resource_line'] = lx_resline($infos[$e['resource']] ?? ($e['resource_info'] ?? array()), $e['resource'], $skey, is_array($lemma) ? (string)reset($lemma) : (string)$lemma,
+		array_map(function ( $v ) { return is_array($v) ? (string)reset($v) : (string)$v; }, (array)($e['props'] ?? array())) + array('id' => (string)($e['id'] ?? '')));
 };
 // the neighbouring headwords in the list we came from when that was a language list (all Czech lexicons), else in
 // the same resource (lexq --browse order)
