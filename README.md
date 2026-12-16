@@ -209,6 +209,12 @@ stays as typed. `lexsearch.php` passes the resources as `LXB_RESOURCES`.
 (versions, size, indexes, planner statistics), the estimated and real size and the seconds of every top-level condition,
 the whole query, and SQLite's plan; each step stops after the budget (default 30 s).
 
+**Old Python/SQLite on a server** (2026-12-16). Queries are checked against Python 3.9 with SQLite 3.43 (macOS system Python, like
+LINDAT's): two things failed there and are fixed in `lexq.py`. (1) A value set on a parent unit (`forms` on a sense) applied to its
+slots was joined by scanning every slot per row: SQLite 3.43 took minutes where 3.54 took 0.2 s; the join now uses the range on
+the unit number only (`+kind`). (2) Text passed to SQL functions was separated with NUL, which Python 3.9 cuts: every regular
+expression failed; the separator is now `\x1f`. Building stores (`lexstore.py`) was not run on 3.9: do it on a current Python.
+
 The builder follows flexicorp's and BlueSE's (2026-11-26, third version):
 - **A pop-up** over the search page, with the query it writes shown live in
   its top bar, and Search / Close (or Escape, or a click beside it).

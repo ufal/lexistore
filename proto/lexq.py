@@ -191,7 +191,7 @@ class Parser:
             return ("SEARCH", index, rel, mods, term, quoted)
         m = REF.match(term) if self.running and not quoted and rel in ("=", "==", "<>") else None
         if m:      # @name: compare with the value of another field of the enclosing unit (see Compiler.ref_cond)
-            return ("SEARCH", index, rel, dict(mods, ref=(m[2], m[1], m[3]), running=bool(self.running(index))), "\0")
+            return ("SEARCH", index, rel, dict(mods, ref=(m[2], m[1], m[3]), running=bool(self.running(index))), SEP)
         if self.running:
             rel, mods, term = native_clause(index, rel, mods, term, quoted, self.running(index))
         return ("SEARCH", index, rel, mods, term)
@@ -486,6 +486,10 @@ def unescape(term):
     return "".join(out), wild, "".join(lit)
 
 
+# what separates the parts of one text argument to an SQL function (flags, pattern; prefix, suffix, flags). Not NUL: Python 3.9
+# with SQLite 3.43 cuts the text at an embedded NUL, so every regular expression failed on such a machine (LINDAT's Python)
+SEP = "\x1f"
+
 INF = 10 ** 12          # estimate for conditions that cannot drive a query (NOT, regexp without index)
 CAP = 50_000            # estimates stop counting here
 BIGCAP = 1_000_000      # … and here, when the choice of driver depends on it
@@ -603,7 +607,7 @@ class Compiler:
             col = f"coalesce({v}.fold, {v}.norm)" if iacc else (f"{v}.norm" if icase else f"{v}.value")
             fn = "tokre" if rel == "=" else "re"
             return self.regex_prefilter(col, term, icase, iacc, rel == "==" and not iacc and f"{v}.norm") \
-                + f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {col})"
+                + f"{fn}({self.p(('i' if icase else '') + SEP + term)}, {col})"
         if rel == "is":
             local = term
             for pre in UD_PREFIXES:
@@ -707,7 +711,7 @@ class Compiler:
         upto = "<=" if level in ("entry", ENTRY_OWN) else "<"
         return (f"EXISTS (SELECT 1 FROM val {r} WHERE {r}.eid = {c}.eid AND {r}.field = {self.p(name)}"
                 f" AND {r}.uid {upto} {c}.uid AND {r}.last >= {c}.uid"
-                f" AND lxref({self.p(pre + chr(0) + suf + chr(0) + flags)}, {tv}, {r}.value))")
+                f" AND lxref({self.p(pre + SEP + suf + SEP + flags)}, {tv}, {r}.value))")
 
     def text_match(self, x, rel, mods, term):
         if mods.get("calc") == "length":
@@ -725,7 +729,7 @@ class Compiler:
         if mods.get("regexp"):
             fn = "tokre" if rel == "=" else "re"
             pre = self.regex_prefilter(f"lower({x}.value)" if icase else f"{x}.value", term, icase, False, None)
-            return pre + f"{fn}({self.p(('i' if icase else '') + chr(0) + term)}, {x}.value)"
+            return pre + f"{fn}({self.p(('i' if icase else '') + SEP + term)}, {x}.value)"
         pat, wild, lit = unescape(term)
         if rel == "<>":
             return f"{x}.value <> {self.p(lit)}"
@@ -740,7 +744,7 @@ class Compiler:
         for t in toks:
             if "?" in t or "*" in t[:-1]:
                 rx = "^" + re.escape(t).replace("\\*", ".*").replace("\\?", ".") + "$"
-                extra.append(f"tokre({self.p('i' + chr(0) + rx)}, {x}.value)")
+                extra.append(f"tokre({self.p('i' + SEP + rx)}, {x}.value)")
             elif t.endswith("*"):
                 fts.append('"' + t[:-1] + '"*')
             else:
@@ -1041,7 +1045,7 @@ class Compiler:
                     if level != "translation":
                         w2 = self.prop_where(v, name, kind, rel, mods, term, correlated=False)
                         sels.append(f"SELECT {u}.uid AS id FROM val {v} JOIN unit {u} ON {u}.uid > {v}.uid AND {u}.uid <= {v}.last"
-                                    f" WHERE {w2} AND {v}.last > {v}.uid AND {u}.kind = {self.p(level)}")
+                                    f" WHERE {w2} AND {v}.last > {v}.uid AND +{u}.kind = {self.p(level)}")    # +: the range on uid, never an index on kind alone (SQLite 3.43 scanned every unit of the kind per row: minutes, where 3.54 took 0.2 s)
             else:
                 x, a = self.alias("x"), self.alias("a")
                 w = self.text_where(x, a, name, kind, rel, mods, term)
@@ -1240,14 +1244,14 @@ def regex_literals(pattern):
 def _re(arg, value):
     if value is None:
         return 0
-    flags, pat = arg.split("\0", 1)
+    flags, pat = arg.split(SEP, 1)
     return 1 if re.search(pat, value, re.I if "i" in flags else 0) else 0
 
 
 def _tokre(arg, value):
     if value is None:
         return 0
-    flags, pat = arg.split("\0", 1)
+    flags, pat = arg.split(SEP, 1)
     rx = re.compile(pat, re.I if "i" in flags else 0)
     return 1 if any(rx.search(t) for t in re.findall(r"\w+", value)) else 0
 
@@ -1276,10 +1280,10 @@ def _lxletters(rel, value, term):
 
 def _lxref(spec, target, ref):
     """TARGET against the value REF, with the wildcards round it: for `form == @lemma`, `definition = *@lemma*`.
-    spec: "prefix \0 suffix \0 flags" (i ignore case, a ignore accents, t a word of running text, n different)"""
+    spec: "prefix SEP suffix SEP flags" (i ignore case, a ignore accents, t a word of running text, n different)"""
     if target is None or ref is None:
         return 0
-    pre, suf, flags = spec.split("\0")
+    pre, suf, flags = spec.split(SEP)
     if "n" in flags:
         return 1 if target != ref else 0
     f = fold if "a" in flags else (norm if "i" in flags else (lambda x: x))
