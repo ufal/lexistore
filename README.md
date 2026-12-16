@@ -174,7 +174,7 @@ local test bed (`/teitok/flexitools/<project>/index.php?action=…`). They call
 | `lexexport.php`, `lexexport.inc.php` | the Export tab and its download; off until the author allows it (EXPORT-SPEC.md) |
 | `lex.inc.php` | shared: which lexicons a project has, running `lexq.py`, page frame, technical view |
 | `lexcql-search.php` | the first draft (form, results and entry on one page), kept as it was; not installed |
-| `install-lex.pl` | the installer (below) |
+| `install-lexistore.pl` | the installer (below) |
 
 **Where lexicons live** (2026-11-26). As everything else in TEITOK, per
 project:
@@ -384,7 +384,7 @@ record (`action=lexentry&…&act=record`). A lexicon's declaration can open them
 up: `raw="users"` (anyone logged in) or `raw="public"`. Search may be allowed
 where redistribution is not.
 
-**Installing on a server** (2026-11-26). `teitok_modules/install-lex.pl`
+**Installing on a server** (2026-11-26). `teitok_modules/install-lexistore.pl`
 follows the installer convention of the other repos (a copy of flexocr's):
 modules layer (`TT_MODULES`) when set, else the shared project; `--modules`,
 `--shared`, `--user`, `--dry-run`, `--remove-old`, `--keep-old`; manifest

@@ -31,8 +31,8 @@
 # and ../proto/lexq.py into /usr/local/share/lexfcs (--fqs-dir DIR), where FQS's /lexfcs endpoint finds them by itself.
 #
 # Usage:
-#   sudo perl install-lex.pl [--modules DIR | --shared DIR] [--user USER] [--fqs] [--dry-run]
-#   sudo perl install-lex.pl --fqs-only [--fqs-dir DIR] [--dry-run]
+#   sudo perl install-lexistore.pl [--modules DIR | --shared DIR] [--user USER] [--fqs] [--dry-run]
+#   sudo perl install-lexistore.pl --fqs-only [--fqs-dir DIR] [--dry-run]
 #
 #   --fqs          also install lexfcs.py + lexq.py for FQS (LexFCS)
 #   --fqs-only     only that
@@ -75,7 +75,7 @@ while ( @ARGV ) {
 	elsif ( $a eq '--fqs-dir' )  { $fqs_dir = shift @ARGV // ''; $fqs = 1; }
 	elsif ( $a eq '-h' || $a eq '--help' ) {
 		open my $me, '<', $0 or die; while ( <$me> ) { last if !/^#/; next if /^#!/; s/^# ?//; print; } exit 0;
-	} else { die "install-lex.pl: unknown option $a (see --help)\n"; }
+	} else { die "install-lexistore.pl: unknown option $a (see --help)\n"; }
 }
 
 my $src = dirname( abs_path($0) );
@@ -84,7 +84,7 @@ my $repo = dirname($src);
 # ── the LexFCS side for FQS: lexfcs.py + lexq.py, world-readable (FQS runs them as its own user) ──
 sub fqs_install {
 	my @files = qw(lexfcs.py lexq.py dcql.py countby.py);
-	for my $f ( @files ) { die "install-lex.pl: $repo/proto/$f is missing\n" unless -f "$repo/proto/$f"; }
+	for my $f ( @files ) { die "install-lexistore.pl: $repo/proto/$f is missing\n" unless -f "$repo/proto/$f"; }
 	my @done;
 	for my $f ( @files ) {
 		my ( $from, $to ) = ( "$repo/proto/$f", "$fqs_dir/$f" );
@@ -141,17 +141,17 @@ if ( $modules ne '' ) {
 $shared =~ s{/+$}{};
 if ( $layer eq 'modules layer' ) {
 	unless ( -d $shared ) {
-		die "install-lex.pl: $shared is not a directory (create it, or pass another --modules DIR)\n" if $dry || !make_path($shared);
+		die "install-lexistore.pl: $shared is not a directory (create it, or pass another --modules DIR)\n" if $dry || !make_path($shared);
 	}
 	make_path("$shared/Resources") unless $dry || -d "$shared/Resources";
 } else {
-	die "install-lex.pl: $shared is not a directory (pass --shared DIR)\n" unless -d $shared;
-	die "install-lex.pl: $shared does not look like a TEITOK project (no Resources/)\n" unless -d "$shared/Resources";
+	die "install-lexistore.pl: $shared is not a directory (pass --shared DIR)\n" unless -d $shared;
+	die "install-lexistore.pl: $shared does not look like a TEITOK project (no Resources/)\n" unless -d "$shared/Resources";
 }
 
 my ( $uid, $gid ) = ( -1, -1 );
 if ( $user ne '' ) {
-	my @pw = getpwnam($user) or die "install-lex.pl: no such user $user\n";
+	my @pw = getpwnam($user) or die "install-lexistore.pl: no such user $user\n";
 	( $uid, $gid ) = @pw[ 2, 3 ];
 } else {
 	( $uid, $gid ) = ( stat $shared )[ 4, 5 ];
@@ -180,7 +180,7 @@ for my $sub ( '', '/defs' ) {
 	for my $f ( sort readdir $eh ) { push @plan, [ "../proto/exporters$sub/$f", "Sources/exporters$sub/$f" ] if $f =~ /\.(py|json)$/ && -f "$d/$f"; }
 	closedir $eh;
 }
-die "install-lex.pl: nothing to install in $src\n" unless @plan;
+die "install-lexistore.pl: nothing to install in $src\n" unless @plan;
 
 sub sha { my $p = shift; return '' unless -f $p; return Digest::SHA->new(256)->addfile($p, 'b')->hexdigest; }
 sub read_manifest_files {    # "files" of an installer manifest: relative path => sha256 (empty when there is none)
