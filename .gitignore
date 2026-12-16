@@ -18,3 +18,8 @@ Old/
 view/
 views/
 /QUERY-COMPARISON.md
+.venv/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
