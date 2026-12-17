@@ -71,9 +71,9 @@ if ( $_SERVER['REQUEST_METHOD'] == 'POST' ) {
 		if ( $v !== '' && isset(lx_views()[$v]) ) $new['view'] = $v;
 		$fs = array();
 		foreach ( $fields as $f => $x ) {
-			$label = trim((string)($_POST['fl'][$f] ?? '')); $hide = !empty($_POST['fh'][$f]);
+			$label = trim((string)($_POST['fl'][$f] ?? '')); $hide = !empty($_POST['fh'][$f]); $main = !empty($_POST['fm'][$f]);
 			$desc = trim((string)($_POST['fd'][$f] ?? ''));
-			if ( $label !== '' || $hide || $desc !== '' ) $fs[$f] = array_filter(array('label' => $label, 'description' => $desc, 'hide' => $hide));
+			if ( $label !== '' || $hide || $main || $desc !== '' ) $fs[$f] = array_filter(array('label' => $label, 'description' => $desc, 'main' => $main, 'hide' => $hide));
 		};
 		if ( $fs ) $new['fields'] = $fs;
 		// the levels of the dictionary (sense, slot, …): what they are called and what they are, for the query builder
@@ -167,13 +167,14 @@ foreach ( $kinds as $k ) {
 		. "<td><input type='text' name='kd[" . lx_h($k) . "]' value='" . lx_h($c['description'] ?? '') . "'></td></tr>";
 };
 $maintext .= "</table><h3>{%Fields}</h3><p class='lx-note'>{%What a field is called on the entry pages and in the query builder, a line explaining it, or that it is not shown. A field that is true or false (a locution, an idiom) is shown by its name alone.}</p>"
-	. "<table class='lx-tbl lx-form'><tr><th>{%field}</th><th>{%in}</th><th>{%values, for example}</th><th>{%name}</th><th>{%explanation}</th><th>{%not shown}</th></tr>";
+	. "<table class='lx-tbl lx-form'><tr><th>{%field}</th><th>{%in}</th><th>{%values, for example}</th><th>{%name}</th><th>{%explanation}</th><th title='{%the query builder shows a row for these from the start; the others under more fields}'>{%main}</th><th>{%not shown}</th></tr>";
 $fcfg = (array)($mine['fields'] ?? array());
 foreach ( $fields as $f => $x ) {
 	$c = (array)($fcfg[$f] ?? array());
 	$maintext .= "<tr><td class='mono'>" . lx_h($f) . "</td><td>" . lx_h(implode(', ', array_unique($x['kinds']))) . "</td><td>" . lx_h(implode(', ', array_keys($x['ex'] ?? array()))) . "</td>"
 		. "<td><input type='text' name='fl[" . lx_h($f) . "]' value='" . lx_h($c['label'] ?? '') . "'></td>"
 		. "<td><input type='text' name='fd[" . lx_h($f) . "]' value='" . lx_h($c['description'] ?? '') . "'></td>"
+		. "<td><input type='checkbox' name='fm[" . lx_h($f) . "]' value='1'" . (!empty($c['main']) ? " checked" : "") . "></td>"
 		. "<td><input type='checkbox' name='fh[" . lx_h($f) . "]' value='1'" . (!empty($c['hide']) ? " checked" : "") . "></td></tr>";
 };
 $maintext .= "</table><div class='lx-row'><button type='submit' class='lx-btn'>{%Save}</button></div></form></section></div></div>";

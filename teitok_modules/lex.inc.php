@@ -306,7 +306,8 @@ function lx_store_key ( $stores ) {
 
 // run lexq.py with ARGS (after the store path); returns the decoded JSON, or array('error' => …)
 function lx_run ( $store, $args, $timeout = 120, $script = '' ) {
-	$cmd = array_merge(array(lx_python(), '-I', '-B', $script !== '' ? $script : lx_lexq(), $store), $args);
+	@set_time_limit($timeout + 30);   // PHP's own limit (often 30 s) must not stop the page before our own timeout does
+	$cmd =array_merge(array(lx_python(), '-I', '-B', $script !== '' ? $script : lx_lexq(), $store), $args);
 	$proc = @proc_open($cmd, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
 	if ( !is_resource($proc) ) return array('error' => 'the query program could not be started');
 	stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);
@@ -335,10 +336,27 @@ function lx_stats ( $spath ) {
 }
 
 // what a query builder needs (kinds, fields, values), cached per store file version
+// the hover hint script of flexitools core (FX.tip, flexitools-ui-tip.js) as a <script> tag, when this install has it (project, shared or any layer's Scripts/)
+function lx_fx_tip_script () {
+	global $sharedfolder, $ttlayers;
+	$dirs = array('.');
+	foreach ( (array)($ttlayers ?: array('shared' => $sharedfolder)) as $l => $d ) if ( $d && $l != 'common' ) $dirs[] = $d;
+	foreach ( $dirs as $d ) if ( is_file("$d/Scripts/flexitools-ui-tip.js") ) return "<script src='" . htmlspecialchars(getjsurl('flexitools-ui-tip'), ENT_QUOTES) . "'></script>";
+	return '';
+}
+function lx_schema_cache ( $spath ) { return "tmp/lex-schema-" . md5($spath . @filemtime($spath)) . ".json"; }
+// the schema if it is at hand (cached here, or the file lexstore.py wrote next to the store, if that is current): nothing is run
+function lx_schema_cached ( $spath ) {
+	$c = lx_schema_cache($spath);
+	if ( is_file($c) ) { $j = json_decode(file_get_contents($c), true); if ( is_array($j) ) return $j; };
+	$rp = realpath($spath);
+	$side = $rp !== false ? $rp . '.schema.json' : '';
+	if ( $side !== '' && is_file($side) && filesize($side) > 2 && filemtime($side) >= filemtime($spath) ) { $j = json_decode(file_get_contents($side), true); if ( is_array($j) ) return $j; };
+	return null;
+}
 function lx_schema ( $spath ) {
-	$cache = "tmp/lex-schema-" . md5($spath . @filemtime($spath)) . ".json";
-	$sc = is_file($cache) ? json_decode(file_get_contents($cache), true) : null;
-	if ( !$sc ) { $sc = lx_run($spath, array('--schema'), 600); if ( !isset($sc['error']) && is_dir('tmp') ) @file_put_contents($cache, json_encode($sc)); };
+	$sc = lx_schema_cached($spath);
+	if ( !$sc ) { $sc = lx_run($spath, array('--schema'), 600); if ( !isset($sc['error']) && is_dir('tmp') ) @file_put_contents(lx_schema_cache($spath), json_encode($sc)); };
 	return $sc;
 }
 

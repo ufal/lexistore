@@ -16,6 +16,11 @@ $skey = lx_store_key($stores);
 $spath = $skey !== '' ? $stores[$skey]['path'] : '';
 // the query builder's two small requests: values for a field as one types, and a typed query read back
 $act = (string)($_GET['act'] ?? '');
+if ( $act == 'schema' && $spath !== '' ) {    // the query builder's schema, asked for after the page is up (a big store takes a while)
+	header('Content-Type: application/json; charset=utf-8');
+	print json_encode(lx_schema($spath), JSON_UNESCAPED_UNICODE);
+	exit;
+};
 if ( ($act == 'suggest' || $act == 'parse') && $spath !== '' ) {
 	header('Content-Type: application/json; charset=utf-8');
 	if ( $act == 'suggest' ) {
@@ -142,7 +147,7 @@ if ( !isset($st['error']) && $st ) {
 	$maintext .= "</p></details>";
 };
 // the builder: next to this file (development), or in the layer's Scripts/ (as installed)
-$sc = lx_schema($spath);
+$sc = lx_schema_cached($spath); $lazy = ($sc === null);    // not at hand: the page comes up now and the builder loads it in the background
 $bjs = is_file(__DIR__ . '/lexsearch-builder.js') ? __DIR__ . '/lexsearch-builder.js' : dirname(__DIR__) . '/Scripts/lexsearch-builder.js';
 // field names as the dictionaries' people give them (display settings), for the builder
 // and what the fields and levels are called and what they are (display settings, per resource; the first one wins)
@@ -156,14 +161,34 @@ foreach ( $layers as $d ) {
 	};
 	foreach ( (array)($d['kinds'] ?? array()) as $k => $c ) if ( !isset($klabels[$k]) ) $klabels[$k] = $c;
 };
-if ( !isset($sc['error']) && is_file($bjs) ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
-	. "window.LXB_LABELS = " . json_encode((object)$labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+// the fields the dictionary's people call main (display settings: "main": true), and what each resource says about a field (for the hover)
+$mainf = array(); $fieldres = array();
+foreach ( $layers as $d ) foreach ( (array)($d['fields'] ?? array()) as $f => $c ) if ( !empty($c['main']) ) $mainf[$f] = true;
+foreach ( (array)($disp['resources'] ?? array()) as $rid => $d ) foreach ( (array)($d['fields'] ?? array()) as $f => $c ) {
+	if ( ($c['label'] ?? '') === '' && ($c['description'] ?? '') === '' ) continue;
+	$fieldres[$f][] = array($rnames[$rid] ?? $rid, (string)($c['label'] ?? ''), (string)($c['description'] ?? ''));
+};
+$bglobals = "window.LXB_LABELS = " . json_encode((object)$labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_DESC = " . json_encode((object)$descs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_MAIN = " . json_encode(array_keys($mainf), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
+	. "window.LXB_FIELDRES = " . json_encode((object)$fieldres, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_HIDE = " . json_encode(array_keys($hidden), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_KINDS = " . json_encode((object)$klabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
 	. "window.LXB_RESOURCES = " . json_encode(count($st['resources'] ?? array()) > 1 ? array_map(function ( $r ) use ( $rnames ) { return array('id' => $r['name'], 'name' => $rnames[$r['name']] ?? $r['name'], 'entries' => (int)($r['entries'] ?? 0)); }, array_values($st['resources'])) : array(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n"
-	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n"
-	. file_get_contents($bjs) . "</script>";
+	. "window.LXB_API = " . json_encode(lx_url(array('store' => $skey)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ";\n";
+if ( is_file($bjs) && !isset($sc['error']) ) {
+	$maintext .= lx_fx_tip_script();    // the hover hints of the builder (FX.tip)
+	$bcode = file_get_contents($bjs);
+	if ( !$lazy ) $maintext .= "<script>window.LXB_SCHEMA = " . json_encode($sc, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ";\n" . $bglobals . $bcode . "</script>";
+	else $maintext .= "<script>" . $bglobals . "(function(){ var b = document.getElementById('lxb-toggle'), t0 = b ? b.textContent : '';
+		if ( b ) { b.disabled = true; b.textContent = t0 + ' (loading…)'; }
+		var fail = function ( m ) { if ( b ) b.textContent = t0 + ' (unavailable)'; if ( m && window.console ) console.error(m); };
+		fetch(window.LXB_API + '&act=schema').then(function ( r ) { return r.json(); }).then(function ( s ) {
+			if ( !s || s.error ) return fail(s && s.error);
+			window.LXB_SCHEMA = s; if ( b ) { b.disabled = false; b.textContent = t0; }
+			" . $bcode . "
+		}).catch(function () { fail(); }); })();</script>";
+};
 $maintext .= "</section>
 <script>
 (function(){
