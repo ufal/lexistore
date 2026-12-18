@@ -17,7 +17,7 @@ Mapping (MAPPINGS.md §5):
 - lexical unit (blu, llu, nlu, Nlu) -> sense (source id, n = order). gloss -> definition texts;
   class -> `class`; control -> `control`; lu_cluster idiom -> `idiom`.
 - frame slot -> slot unit: functor, oblig (obl/opt/typ), forms in VALLEX notation (4, na+6, že,
-  inf, adj-1, poss, …), plus Case (UD), prep and conj lists for searching.
+  inf, adj-1, poss, …), plus Case (the case of bare case forms only, not of prepositional ones), prep and conj lists for searching.
 - example, diatexample, reflex, recipr, reflexverbexample -> example units. Coindexed parts become
   one example each, with `lemma` = the m-lemmas of that coindex. Constructions are a prop:
   diathesis subtype (passive, deagent, …), reflexive / reciprocal with the roles, reflexverb type.
@@ -43,7 +43,7 @@ from collections import Counter, defaultdict
 
 NS = "{http://ufal.mff.cuni.cz/vallex-2.0}"
 POS = {"v": "VERB", "n": "NOUN", "adj": "ADJ", "adv": "ADV"}
-ASPECT = {"pf": "Perf", "impf": "Imp", "iter": "Iter"}
+ASPECT = {"pf": "Perf", "impf": "Imp", "iter": "Iter", "no-aspect": "None"}   # None: NomVallex nouns without verbal aspect (not a UD value)
 CASE = {"1": "Nom", "2": "Gen", "3": "Dat", "4": "Acc", "5": "Voc", "6": "Loc", "7": "Ins"}
 LU_KINDS = ("blu", "llu", "nlu", "Nlu", "dlu")
 
@@ -220,7 +220,9 @@ class Reader:
                     self.report[f"form diff={f.get('diff')} (not mapped)"] += 1
                 if f.get("uncertain") == "1":
                     unsure.append(s)
-                cases += [c] if c else []
+                # Case is the case of a bare case form only: "z+2" is a preposition with a case, and is found
+                # as forms = z+2 and prep = z, so that Case = Gen does not also match prepositional phrases
+                cases += [c] if c and not p else []
                 preps += [p] if p else []
                 conjs += [cj] if cj else []
             if forms:
@@ -402,7 +404,13 @@ class Reader:
                 fp["x_optrefl"] = m.get("optrefl")
             feats = f"|Aspect={fp['Aspect']}" if "Aspect" in fp else ""
             forms.append(self.unit("form", self.uid(f"{eid}/f:{w}{feats}"), fp))
-        props = {"lemma": lemmas if len(lemmas) > 1 else lemmas[0], "pos": POS.get(lx.get("pos"), lx.get("pos")),
+        pos = POS.get(lx.get("pos"), lx.get("pos"))
+        # NomVallex 2.5 marks every lexeme pos="n", adjectives included; the id carries the real part of
+        # speech (lxm-a-… / blu-a-… adjective, lxm-n-… noun). x_pos keeps the source value.
+        if pos == "NOUN" and re.match(r"lxm-a-", lx.get("id") or ""):
+            pos = "ADJ"
+            self.report["pos n -> ADJ (from the lxm-a- id)"] += 1
+        props = {"lemma": lemmas if len(lemmas) > 1 else lemmas[0], "pos": pos,
                  "lang": "cs", "x_pos": lx.get("pos")}
         cr = kid(lf, "commonrefl")
         if cr is not None and clean(cr.text):

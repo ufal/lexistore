@@ -222,13 +222,13 @@ package carry the same data and are not read.
 | VALLEX | lexjsonl |
 |---|---|
 | `lexeme` | entry; source id; `pos` from `@pos` (v/n/adj/adv → UD), `x_pos` |
-| `mlemma` (also inside `mlemma_variants`) | every m-lemma in `lemma`; one `form` unit each, with `Aspect` (pf → Perf, impf → Imp, iter → Iter; biasp and no-aspect only in `x_aspect`), `hom`, `x_optrefl` |
+| `mlemma` (also inside `mlemma_variants`) | every m-lemma in `lemma`; one `form` unit each, with `Aspect` (pf → Perf, impf → Imp, iter → Iter, no-aspect → `None`, which is not a UD value; biasp only in `x_aspect`), `hom`, `x_optrefl` |
 | `commonrefl` | `refl` (se / si) |
 | `blu`, `llu`, `nlu` (`Nlu`, `dlu` do not occur) | sense; source id; `n` = `@order`; `x_lu` = the element |
 | `lu_cluster/@idiom="1"` | `idiom: true` |
 | `gloss` | `definition` texts (one per coindexed part) |
 | `class`, `control` | `class`, `control` |
-| `slot` | slot: `functor`, `oblig`; `forms` in VALLEX notation (`1`, `na+6`, `že`, `inf`, `adj-1`, `poss`, `být+…`, phraseme parts); for searching also `Case` (UD names from the case numbers), `prep`, `conj` |
+| `slot` | slot: `functor`, `oblig`; `forms` in VALLEX notation (`1`, `na+6`, `že`, `inf`, `adj-1`, `poss`, `být+…`, phraseme parts); for searching also `Case` (UD names from the case numbers of bare case forms only: `z+2` gives `prep = z` and no `Case`), `prep`, `conj` |
 | `example` | example units; a coindexed part becomes its own example with `lemma` = the m-lemmas of that coindex; `x_lvc_coindex` |
 | `diat` | sense `diathesis` (types with value yes; `x_diathesis_no` for no); each `diatexample` is an example with `construction` (subtype), `auxiliary`, `status` |
 | `reflex`, `recipr` | sense `reflexivity`, `reciprocity` (the role pairs); their texts are examples with `construction` reflexive / reciprocal and `roles` |
@@ -247,6 +247,9 @@ package carry the same data and are not read.
   unresolved. In all, 2960 of 3591 `lvc` links resolve.
 - **Example texts hold several examples joined by `;`.** The noun examples
   carry inline role marks (`lékařů.ACT`). Both are kept as they are.
+
+- **NomVallex part of speech:** NomVallex 2.5 marks every lexeme `pos="n"`, adjectives included. The id has the real
+  one (`lxm-a-…` adjective, `lxm-n-…` noun), so an `lxm-a-` lexeme gets `pos = ADJ`; `x_pos` keeps the source value.
 
 **Open:**
 - Slot `Case` / `prep` / `conj` are lists per slot. `slot[ prep == na AND

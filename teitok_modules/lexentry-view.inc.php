@@ -39,6 +39,7 @@ function lxv_css () {
 .lxv-def{}
 .lxv-tr{color:#1d4f9a}
 .lxv-tr i{color:#889;font-size:11px;font-style:normal;margin-right:3px;text-transform:uppercase}
+.lxv-exhead{margin:8px 0 2px 2px;font-size:13px;font-weight:600;color:#7a5a2a}
 .lxv-ex{margin:3px 0 3px 2px;padding-left:10px;border-left:2px solid #e3e7ec;color:#333}
 .lxv-ex q{font-style:italic;quotes:none}
 .lxv-ex .tr{color:#666}
@@ -399,7 +400,18 @@ function lxv_sense ( $s, $num, $skey ) {
 	if ( $comps ) $body .= lxv_morphbar($comps);
 	$sforms = array_values(array_filter($s['units'], function ( $u ) { return $u['kind'] == 'form'; }));
 	if ( $sforms ) $body .= lxv_sense_forms($sforms);
-	foreach ( $s['units'] as $u ) if ( $u['kind'] == 'example' ) $body .= lxv_example($u);
+	// the examples; those of a negated form (Polarity = Neg, NomVallex neg-example) after the others, under their own heading
+	$exneg = array();
+	foreach ( $s['units'] as $u ) if ( $u['kind'] == 'example' ) {
+		if ( lxv_val($u['props']['Polarity'] ?? '') == 'Neg' ) { $exneg[] = $u; continue; }
+		$body .= lxv_example($u);
+	};
+	if ( $exneg ) {
+		$nf = array();
+		foreach ( $sforms as $f ) if ( lxv_val($f['props']['Polarity'] ?? '') == 'Neg' && isset($f['props']['form']) ) $nf[] = lx_h(lxv_val($f['props']['form']));
+		$body .= "<div class='lxv-exhead'>{%negation}" . ( $nf ? ": " . implode(', ', $nf) : "" ) . "</div>";
+		foreach ( $exneg as $u ) $body .= lxv_example($u);
+	};
 	$bytype = array(); foreach ( $s['links'] as $l ) $bytype[$l['type']][] = lxv_target($l, $skey);
 	foreach ( $bytype as $t => $ws ) $body .= "<div class='lxv-rel'><i>" . lx_h($t) . "</i>" . implode(' ', $ws) . "</div>";
 	$subs = array_values(array_filter($s['units'], function ( $u ) { return $u['kind'] == 'sense'; }));
